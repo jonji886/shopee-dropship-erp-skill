@@ -132,8 +132,10 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 - `references/erp-api.md`：Step3-6 ERP 接口（采集提交/采集箱/发布记录/店铺/铺货提交）契约、token 维护、命令、已知坑与回退方式。采集/对账/去重/统计/店铺预查/铺货提交前必读。
 - `references/selection-rules.md`：AI自动剔除的红线清单、Step1打分规则、Step2同类自动匹配规则、结算价说明、失败原因归因库、第七节=站点策略映射与输入参数组默认口径（--strategy/--market 等）。判定前必读。
 - `references/browser-recipes.md`：bu 代码片段；第1/2节为遨虾接口失效兜底，第3-7节为 ERP 采集/对账/铺货/统计/去重比对兜底（Step3-6 默认走接口，接口失效时用），执行时复制并按当前页面调整。
+- `references/off-shelf.md`：商品批量下架操作手册（建立映射→UI逐个下架→关键踩坑）。下架低价/倒挂/零出单商品时必读。
 - `scripts/aibuy_rank_client.py`：Step1/2 只读客户端（纯标准库）。
 - `scripts/erp_api_client.py`：Step3-6 ERP 接口客户端（纯标准库，token 存 `scripts/erp_token.txt`；含 collect/distribute 写操作命令）。
+- `scripts/off_shelf.py`：批量下架工具（建立货源ID→platformItemId映射，输出供UI操作的平台ID列表）。
 - `scripts/update_erp_item.py`：采集箱商品编辑（query/update/batch 改标题；batch 读 csv: numIid,erpCode,new_title，内置限速+回读验证）。发布失败需改标题时用。
 - `scripts/clean_title.py`：标题清洗（单条 clean / 批量 clean-all；自动剔除平台名亚马逊/ebay/速卖通等+行话前缀跨境/外贸/出口/原单等；支持 --dry-run；写回采集箱并回读验证）。Step4.6 用。
 - `scripts/repair_erp_item.py`：发布失败商品结构修复（`--mode`：single_tier 规格层精简到1层并同步清 skuPropertyList / price_cap 删极端价格SKU压价差≤7倍 / fix_imgs 删宽高比超限图 / unify_pic 变体三图字段统一主图；`--keep-title` 防标题被原样回写）。失败归因处置按 selection-rules 第五节速查。
