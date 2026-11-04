@@ -1,0 +1,49 @@
+{
+  "verify_meta": {
+    "purpose": "验证『中国风/新中式首饰（以截图中的新中式国风珍珠发夹所属类目 汉服发饰/中式发饰 为代表）』在 Shopee 轻出海目标站点是否有真实需求",
+    "tool": "LinkFox MCP → youying/shopee/getProductInfos",
+    "keyword": "汉服发饰",
+    "budget": "4 list 调用（SG/MY/PH/TH 各 1 次），pageSize=20，orderBy=sold DESC，不设 soldMin，未调 detail/未翻页/未换词",
+    "data_note": "sold=前30天销量；totalSaleCnt=累计销量；cbOption:0=本土店/1=跨境（中国大陆）店；price 货币为站点本地币（MY=RM）",
+    "run_at": "2026-11-04"
+  },
+  "result_by_site": {
+    "singapore":  {"total": 0, "note": "该中文关键词下 0 条；可能为搜索词语言偏差（SG 华人多用英文/其他词），非确证零需求"},
+    "malaysia":   {"total": 14, "note": "唯一有货的站点；但整体低流速niche"},
+    "philippines":{"total": 0, "note": "0 条 → 该市场无需求信号"},
+    "thailand":   {"total": 0, "note": "0 条 → 该市场无需求信号"}
+  },
+  "malaysia_detail": [
+    {"title":"仿黑檀木发簪 古装汉服发饰 祥云同心","sold_30d":7,"total_sold":831,"rating":4.97,"ratings":220,"price_rm":4.5,"loc":"Johor","type":"本土店"},
+    {"title":"重工艺手工古风头饰汉服发饰套装","sold_30d":5,"total_sold":61,"rating":4.71,"ratings":14,"price_rm":15.9,"loc":"中国大陆","type":"跨境店"},
+    {"title":"汉服发饰全套仙气边夹","sold_30d":4,"total_sold":16,"rating":4.0,"ratings":2,"price_rm":7.35,"loc":"中国大陆","type":"跨境店"},
+    {"title":"YiGo柔佛现货 古风汉服发饰","sold_30d":4,"total_sold":280,"rating":4.875,"ratings":40,"price_rm":8.5,"loc":"Johor","type":"本土店"},
+    {"title":"ladies hair accessories 古风发簪","sold_30d":4,"total_sold":36,"rating":5.0,"ratings":8,"price_rm":5.8,"loc":"Perak","type":"本土店"},
+    {"title":"Cucuk Sanggul 新中式发簪 旗袍汉服发饰","sold_30d":2,"total_sold":6,"rating":5.0,"ratings":1,"price_rm":6.0,"loc":"Selangor","type":"本土店"},
+    {"title":"现货重工艺手工古风头饰","sold_30d":2,"total_sold":10,"rating":5.0,"ratings":2,"price_rm":12.48,"loc":"中国大陆","type":"跨境店"},
+    {"title":"古风汉服发饰一整套 敦煌飞天","sold_30d":2,"total_sold":36,"rating":4.71,"ratings":7,"price_rm":14.85,"loc":"中国大陆","type":"跨境店"},
+    {"title":"女童新年汉服发饰 红色拜年","sold_30d":2,"total_sold":3,"rating":5.0,"ratings":2,"price_rm":14.86,"loc":"中国大陆","type":"跨境店"},
+    {"title":"复古风头饰后压流苏飘带 汉服发饰","sold_30d":1,"total_sold":33,"rating":5.0,"ratings":9,"price_rm":16.66,"loc":"中国大陆","type":"跨境店"},
+    {"title":"复古风头饰后压流苏夹子","sold_30d":1,"total_sold":9,"rating":4.25,"ratings":4,"price_rm":14.28,"loc":"中国大陆","type":"跨境店"},
+    {"title":"古风汉服发饰套装 超仙少女","sold_30d":1,"total_sold":3,"rating":5.0,"ratings":1,"price_rm":12.46,"loc":"中国大陆","type":"跨境店"},
+    {"title":"Cucuk Sanggul Chinese Style 新中式发簪","sold_30d":1,"total_sold":5,"rating":5.0,"ratings":1,"price_rm":6.0,"loc":"Selangor","type":"本土店"},
+    {"title":"古风假发 懒人发箍 汉服发饰","sold_30d":0,"total_sold":1,"rating":5.0,"ratings":1,"price_rm":17.54,"loc":"Perak","type":"本土店"}
+  ],
+  "malaysia_aggregate": {
+    "listings": 14,
+    "sold_30d_total": 34,
+    "avg_sold_30d_per_listing": 2.4,
+    "total_sold_all_listings": 1330,
+    "top_seller_sold_30d": 7,
+    "top_seller_total": 831,
+    "local_my_shops": 6,
+    "crossborder_cn_shops": 8
+  },
+  "verdict": {
+    "user_hypothesis": "中国风/新中式首饰在国外不受欢迎、不该入选",
+    "confirmed_part": "在主力走量市场 PH/TH 确证零需求（0 条）；MY 虽有但属极低流速 niche（14 条合计 30 天仅 34 件，top seller 月 7 件）。对『走量铺货』目标而言，混入国风发饰确实低产。",
+    "rejected_part": "并非『国外一律不受欢迎』：MY 是真实存在的窄众（由本土 MY 店 + 跨境店共同供给，本土 Johor/Perak/Selangor 店证明有本地买家）。属『市场集中型窄众』而非『全球冷门』。",
+    "recommended_rule": "不要 blanket 加红线（会误杀 MY/SG/TW 真实窄众）。改为分市场闸门：PH/TH/ID/VN 放量批次直接降权/跳过；MY/SG/TW 批次保留为低优先级 niche，发前用 LinkFox 真实 sold 逐品验证，有量才发。",
+    "sg_caveat": "SG 用『汉服发饰』中文词返回 0，可能只是搜索词语言偏差（SG 华人多搜英文/其他词），非确证零需求。按 LinkFox 计费纪律未自动换词复验；如需关闭该不确定性，建议用 'Chinese hair pin'/'hanfu accessory' 英文词对 SG/TW 再跑一次。"
+  }
+}

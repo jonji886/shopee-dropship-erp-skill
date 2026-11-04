@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-11-03T14:26:52",
+  "thresholds": {
+    "min_search_volume": 5000,
+    "min_category_share_pct": 8.0
+  },
+  "categories": [
+    "女装服饰",
+    "家居生活",
+    "居家生活",
+    "手机数码配件",
+    "时尚女装",
+    "时尚服饰",
+    "电子家电",
+    "电子数码",
+    "穆斯林服饰头巾",
+    "美妆个护",
+    "美妆保养"
+  ],
+  "keywords": [
+    "Kem 面霜防晒",
+    "Tai Nghe Bluetooth 蓝牙耳机",
+    "bông tóc 假发",
+    "earbuds",
+    "iPhone",
+    "lưng 腰靠",
+    "móc 挂钩",
+    "phone case",
+    "quạt 风扇",
+    "quần áo 服装",
+    "vòng tay 手链",
+    "đầm 连衣裙",
+    "đồ chơi 玩具"
+  ],
+  "sources": [
+    "Cube Asia 2026H1",
+    "Cube Asia 2026H1 / Shopee Uni 月报",
+    "海鹰数据-搜索词(马来西亚)",
+    "知虾 2026-06 萌啦跨境",
+    "知虾-越南蓝海词"
+  ]
+}

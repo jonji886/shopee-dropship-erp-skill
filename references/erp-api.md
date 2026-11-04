@@ -13,26 +13,30 @@
 - **无 SLA**：接口为未公开内部接口，前端改版会断；报错即回退 `browser-recipes.md` 对应浏览器流程，不反复硬刷。
 - **口径**：发布记录 = 已在 ERP 提交过的货源ID（任意状态都算已提交，中间态也算占用），与 SKILL Step4.5 口径一致。
 
-## 1. token 获取与维护
+## 1. token 存储与刷新（已自动化）
 
 接口认证只需一个请求头：`qnquerystring: <JWT>`。登录后同一 JWT 写在三处（值相同）：
 `sessionStorage.qnquerystring` / `localStorage.templateUserToken` / Cookie `templateUserToken`。
+**该 JWT 是标准 HS256，payload 带 `exp`（权威过期时间）；客户端无法续期，只能重新获取。**
 
-**导出（浏览器登录态内，`mac_computer_use_tool(plane="bu")` cell）：**
+**存储优先级（不再落 skill 目录）**：
+`环境变量 ERP_QNQUERYSTRING` > `~/.workbuddy/secrets/erp_qnquerystring`（600，不随 skill 同步/提交）> 旧 `scripts/erp_token.txt`（首次自动迁移，现已删除）。
 
-```python
-import aha_browser_use as bu
-print(bu.js("(function(){return sessionStorage.getItem('qnquerystring')||localStorage.getItem('templateUserToken')||'';})()"))
-```
-
-把输出存到 `scripts/erp_token.txt`（一行），或：
+**命令**：
 ```bash
-python3 scripts/erp_api_client.py token set --token <token>   # 保存
-python3 scripts/erp_api_client.py token check                 # 校验有效性
+python3 scripts/erp_api_client.py token --set <token>   # 保存（写 secrets，权限600）
+python3 scripts/erp_api_client.py token --check        # 校验有效性 + 剩余时长
+python3 scripts/erp_api_client.py token --decode       # 解码 JWT payload 与 exp
 ```
 
-- 失效表现：`errorCode=703`（token 缺失/失效）→ 重新进 ERP 页面，重新导出 token 覆盖 `erp_token.txt`。
-- 也可用环境变量 `ERP_TOKEN` 临时注入，优先级：`--token` > `ERP_TOKEN` > `erp_token.txt`。
+**过期治理（exp gate，所有 ERP 命令前置）**：
+- 每次命令先解 `exp`：状态 `valid` 放行；`expiring(<24h)` 且 <5 分钟时尝试刷新；`missing/expired` 必刷新。
+- 刷新源（自动）：先扫本机 Chrome 的 Local/Session Storage 落盘（`refresh_from_browser()`，无需启动浏览器，本环境已验证可用），Agent 再用 `workbuddy-browser-use` 在 erp.kuaidizs.cn 执行
+  `(function(){return sessionStorage.getItem('qnquerystring')||localStorage.getItem('templateUserToken')||'';})()` 兜底抓取。
+- 刷新失败（如浏览器已退出登录）：清晰提示 + 退出码 2，引导手动登录后 `token --set`。
+- 接口返回 `errorCode=703`（token 失效）：自动刷新一次并重试，仍失败则提示。
+
+> 临时调试可用 `ERP_QNQUERYSTRING=<token>` 或 `--token <token>` 覆盖；注意 env 中的过期 token 会被 gate 刷新结果覆盖，不会遮蔽本次运行。
 
 ## 2. 接口契约（curl 直连实测）
 
@@ -86,7 +90,9 @@ python3 scripts/erp_api_client.py token check                 # 校验有效性
 
 queryErpItemListPage.list[]：`platNumIid`(货源ID=1688 offerId)、`numIid`(ERP内部ID)、`erpCode`、`title`、`priceLow/priceTop`、`sourceName`、`claimStatus`、`claimPlatformList`、`gmtCreated`、`itemSourceLinks[].sourceLink`(1688链接)、`picUrl`。
 
-queryLogs.list[]：`status`(success/fail/processing/examine)、`itemId`(货源ID)、`title`/`fromTitle`、`createTime`(发布时间)、`platform`(=shopees)、`shopName`、`errorMessage`(失败原因全文，如"规格之间价格比例不能大于7倍")、`extInfo.ITEM_SOURCE_NUM_IID`、`sitePublishStatusList[]`(站点级状态：status=SUCCESS/FAILED/DRAFT/PENDING_ASYNC + siteCode + failReason)、`taskId`。
+queryLogs.list[]：`status`(success/fail/processing/examine)、`itemId`(货源ID)、`title`/`fromTitle`、`createTime`(发布时间)、`platform`(=shopees)、`shopName`、`errorMessage`(失败原因全文，如"规格之间价格比例不能大于7倍")、`extInfo.ITEM_SOURCE_NUM_IID`、`sitePublishStatusList[]`(站点级状态：status=SUCCESS/FAILED/DRAFT/PENDING_ASYNC + siteCode + failReason)、`extInfo.CROSS_MULTINATIONAL_DISTRIBUTION_RESULT`(同内容的 JSON 字符串：region/status/error)、`taskId`。
+
+> **⚠️ 监控盲点（2026-11-04 实测，最重要的一条）**：顶层 `status=success` 只表示「刊登任务提交成功」，**不代表各站点平台审核通过**。轻出海会把商品分发到 7 个站点（BR/MX/MY/PH/TH/TW/VN），每个站点独立二审；站点级失败**只**写在 `sitePublishStatusList` 里，顶层 `status` 仍是 success、`errorMessage` 仍为空。只看顶层 `status` 会漏掉全部站点级失败。发布后终态监控必须用 `sites` 命令（见 §3），不要只看 `logs`。平台二审回填 `sitePublishStatusList` 是**异步**的——刚提交后查可能为空，需等几分钟再查。
 
 getPlatformShops.list[]（Step5 店铺预查）：`platform`(=shopees)、`sellerId`(卖家ID)、`sellerNick`/`sellerAbbreviation`(店铺名，格式「商户名-店铺名-站点」，如 `...-示例店铺-PH`)、`shopType`(店铺类型，**`SHOPEE_MERCHANT`=轻出海商户店**)、`extendInfo.region`(站点，PH/TW/BR/MX/MY/TH/VN…)、`status`(店铺状态 1=正常)、`tokenStatus`(授权token状态 1=有效)、`enableStatus`(启用 1)、`tokenExpireTime`(授权过期时间，每日滚动续期)、`id`(店铺记录ID)、`memberId`、`authTime`/`bindTime`。
 > **预查关键①**：`status=1 且 tokenStatus=1 且 enableStatus=1` 才算「有效授权」店铺。实测 16 家中 8 家有效、8 家异常（另一商户的店铺授权未生效）——铺货前不预查就可能勾到异常店铺导致提交失败。
@@ -116,6 +122,12 @@ python3 $SK logs --months 1 --out ./erp_data
 # Step6 失败自动归因（推荐）：失败记录对照 selection-rules 第五节归因库，附加严重度/处理建议列
 python3 $SK logs --months 1 --advice --out ./erp_data
 #   归因分级：整品失败(弃品换单规格) / 可重试(改后重提) / 单站点(忽略或补站点) / 撞红线(剔除) / 未收录/未知(人工判断)
+
+# Step6 逐站点真监控（必做！顶层 status=success≠各站点成功）：提取 sitePublishStatusList
+#   → 站点级 CSV/JSON：sites_status.csv / sites_summary.csv
+python3 $SK sites --months 1 --ids 932606971652,927948469867 --out ./erp_data
+#   输出：有失败站点的商品数 + 失败站点总数 + 失败原因归类（规格选项名称重复 / 标题翻译失败 等）
+#   注意：sitePublishStatusList 异步回填，刚提交后查可能为空，等几分钟再查才是终态
 
 # Step5 铺货提交（写操作）：采集箱商品 → 轻出海商户店（接口直连，自动选首个商户店）
 python3 $SK distribute --ids 932606971652,927948469867 --out ./erp_data
@@ -174,6 +186,8 @@ python3 scripts/clean_title.py clean-all --size 100 --out ./erp_data # 批量扫
 16. **collect 后 SKU=0 的品要换款**：详情接口 `skus=[]` 的单规格款提交必报"商品规格属性不能为空"；采集后先验证 SKU>0 再铺货（有属性 SKU ≥1 即可，如"静电除尘干巾-100片"单 SKU 可过）。
 17. **queryDetailByNumIid 连续调用限流（2026-10-29 实测）**：同进程内连续两次 queryDetail（如 clean_title.py 先 query 算标题、update 里又 query 拉 dto）即使间隔 1s，后端也可能返回空 data（非 707，是静默空响应）。**对策**：①复用已拉到的 dto 传给 update，不重复 query；②批量模式间隔 ≥2s；③update 失败自动等 3s 重试 1 次；④仍失败则用 `update_erp_item.py update` 独立进程跑（无连续调用包袱）。
 18. **改 ERP 采集箱标题 ≠ 改 Shopee 线上标题（2026-10-29 实测）**：`updateErpItemByNumIid` 只改采集箱内的货源标题，已发布到 Shopee 站点的线上商品标题不会自动同步。distribute 是"创建新发布任务"不是"更新已有商品"。已发布商品要改线上标题：①在 Shopee 轻出海后台手动编辑（推荐，出单品再改）；②换 erpCode 后缀重新铺货（创建新商品，旧品仍在，会重复，不推荐）。新铺货商品从采集箱取标题，所以 Step4.6 清洗保证的是"新上架的品标题干净"。
+19. **顶层 status=success ≠ 各站点成功（2026-11-04 实测，头号盲点）**：轻出海把商品分发到 7 站（BR/MX/MY/PH/TH/TW/VN），每站独立二审。站点失败**只**在 `sitePublishStatusList` 里（顶层 `status` 仍 success、`errorMessage` 仍空）。只看 `logs` 顶层会漏掉全部站点级失败——必须用 `sites` 命令查真实逐站状态。常见两类站点失败：①**规格选项名称重复**（多规格品推 BR/MX/PH/VN，葡/西/越语校验最严，变体名去重失败）→ 编辑采集箱把规格名改唯一后重提该站点；②**VN Name translate failed**（标题翻译服务瞬时失败，多为长堆词标题）→ 重试该站点，或缩短/简化 VN 标题。
+20. **sitePublishStatusList 异步回填**：发布任务提交后，平台二审+回填站点状态有延迟（实测数分钟）。刚提交立即查 `sites` 可能全空/全 SUCCESS，等 5–10 分钟再查才是终态；别在提交后立刻下"全成功"结论。
 
 ## 5. 回退
 

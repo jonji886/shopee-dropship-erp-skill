@@ -9,6 +9,8 @@
 
 > 说明：Shopee 轻出海是平台代运营、卖家只供货的模式。工具链（选品→采集→铺货）可以跑通，但**铺完 ≠ 快速出单**，出单取决于平台选品与运营；本 Skill 的价值是把供货侧动作标准化并测量发布成功率。接口给的是遨虾前端同源快照（无 Shopee 销量/GMV/评分/趋势），1688 月销是供给侧热度，不得据此推断下游好卖。
 
+> **LinkFox 真实需求模式（A在前）**：用 LinkFox MCP 拉 Shopee 真实 listing 的 `sold`/`payment`/`rating` 作为候选发现上游，补上"无 Shopee 实时需求数据"的缺口（详见 `references/linkfox-demand-selection.md`）；该模式为积分计费。
+
 ## 适用范围（模式绑定）
 
 **本 Skill 仅适用于一种模式：`快递助手 ERP 跨境版（erp.kuaidizs.cn）+ Shopee 轻出海（平台代运营、卖家供货）`。**
@@ -29,6 +31,13 @@
 4. **公共采集箱对账（接口直连）**：`erp_api_client.py items --ids <货源ID>` 核对条数与货源 ID，拿 `platNumIid`（货源ID）与 `numIid`（ERP 内部 ID）映射。
 5. **去重 + 标题清洗 + 铺货提交（接口直连）**：`logs --months 3-6` 做发布记录去重（任意状态算占用）→ 本地台账去重（`published_ledger.py`）→ **Step4.6 标题清洗**（`clean_title.py`，剔除平台名/跨境行话前缀，防违规扣分+保搜索权重）→ `distribute --ids <货源ID>` 铺货提交（`POST /item/distribute/batchPublish`，自动映射 numIid、预查并默认选中轻出海商户店 `shopType=SHOPEE_MERCHANT`、每批 4 个串行提交）。**提交前四道拦截自检**（选品价差/主图防盗链/库存来源/标题清洗，实测拦下 60%+ 失败）。仅登录/验证码/支付由用户接管。
 6. **发布记录统计 + 失败自动归因（接口直连）**：`erp_api_client.py logs --months 1 --advice` 输出 发布中/审核中（中间态）/发布成功/发布失败，失败记录自动对照归因库（selection-rules.md 第五节）附加「严重度/处理建议」（整品失败=弃品换单规格、可重试=改后重提或 `repair_erp_item.py` 修复结构、单站点=忽略或补站点、撞红线=剔除）。
+
+## 候选发现上游：两种模式（决定 Step1 从哪来货）
+
+- **模式A·遨虾榜单（免费默认）**：原 Step1，拉遨虾/Shopee 区域榜单（供给侧快照）。
+- **模式B·LinkFox 真实需求（A在前，推荐，付费）**：用 LinkFox MCP 拉 Shopee 真实 listing（sold/payment/rating）作为候选发现源，治"盲选"。详见 `references/linkfox-demand-selection.md`；处理脚本 `scripts/linkfox_demand.py`。
+
+两模式互斥，下游 Step2-6 完全共用。模式B 需在任务开始时做 `LF_BUDGET` 预算授权（积分计费、不自动翻页/换词）。
 
 ## 自动化边界
 
@@ -60,12 +69,14 @@ shopee-dropship-erp-skill/
 │   ├── clean_title.py                # Step4.6 标题清洗：剔除平台名+跨境行话前缀（clean/clean-all，支持 --dry-run）
 │   ├── repair_erp_item.py            # 发布失败商品结构修复（single_tier/price_cap/fix_imgs/unify_pic）
 │   ├── update_erp_item.py            # 采集箱商品编辑（query/update/batch 改标题，内置限速+回读验证）
-│   └── published_ledger.py           # Step4.5 本地已发台账（check/append/list）
+│   ├── published_ledger.py           # Step4.5 本地已发台账（check/append/list）
+│   └── linkfox_demand.py           # 模式B·LinkFox 真实需求选品处理（linkfox_*.json → lf_candidates 喂 Step2）
 └── references/
     ├── api-candidates.md             # 遨虾接口族、命令、字段口径、限制与回退方式（含站点类目树独立要点）
     ├── erp-api.md                    # ERP 接口契约（含 batchPublish/归因/标题清洗）、token 维护、已知坑
     ├── selection-rules.md            # 红线、AI 过滤项、Step1 打分、Step2 自动匹配、四附拦截自检、失败归因库、站点策略映射
-    └── browser-recipes.md            # bu 片段（第1/2节遨虾兜底，第3-7节 ERP 兜底）
+    ├── browser-recipes.md            # bu 片段（第1/2节遨虾兜底，第3-7节 ERP 兜底）
+    └── linkfox-demand-selection.md   # 模式B·LinkFox 真实需求选品（A在前）调用契约/预算治理/打分/Step2衔接
 ```
 
 ## 运行要求

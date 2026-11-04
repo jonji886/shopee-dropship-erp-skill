@@ -29,6 +29,17 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 
 所有 URL、选择器、结算价模板、成功率口径、失败归因都基于该模式实测；换模式时需重做链路适配，不能只改参数。
 
+## 候选发现上游：两种模式（决定 Step1 从哪来货）
+
+本 Skill 的"取候选"上游有两种，互斥二选一，下游 Step2-6 不变：
+
+- **模式A·遨虾榜单（免费、默认）**：见 Step 1，用 `aibuy_rank_client.py` 拉遨虾/Shopee 区域榜单（供给侧快照，无 Shopee 真实销量）。
+- **模式B·LinkFox 真实需求（A在前，推荐，付费/积分）**：用 LinkFox MCP 直拉 Shopee 真实在售 listing（含 `sold`/`payment`/`rating`），以真实需求侧数据替代遨虾榜单作为候选发现源；详见 `references/linkfox-demand-selection.md`，处理脚本 `scripts/linkfox_demand.py`。
+
+**为什么推荐 B**：原链路（selection-rules 7.4）自陈"下游 Shopee 实时需求数据本链路口径没有"，长期用知虾/海鹰 CSV 白名单代理需求；LinkFox 返回的是逐商品真实 Shopee listing 级销量/销售额/评分，直接补上缺口，且比关键词白名单更贴近"这个品在 Shopee 真有人买"。
+
+**预算治理（模式B 硬约束）**：LinkFox 列表/明细均为积分计费，且其 Skill 规定"不自动换词/换站/翻页/重试、列表转明细需确认"。本 Skill 下游是全自动，冲突解法＝**任务级预算授权**：进入模式B 前用户一次性声明 `LF_BUDGET`（如"MY、PH 各 1 次 list，不调 detail"），预算内自动执行，预算外停下一步确认。
+
 **动作分层（全自动选品铺货，仅登录类人工接管）：**
 - **AI自动（Agent直接做，不再停下来问人）**：拉榜单、按评分规则判定最优商品、红线自动剔除、倒挂/拥挤自动过滤、接口匹配1688现货、采集、对账、勾选店铺、沿用模板、提交铺货、发布记录统计。
 - **硬红线自动阻断（不发布，直接跳过该品）**：品牌侵权、动漫卡通/影视IP联名（Hello Kitty/迪士尼/漫威/宝可梦/奥特曼等，标题+主图双查）、液体/膏体/化工、电池/带电、食品/保健/医疗、宗教敏感、超重易碎、活物种苗、多规格组合品（卷材/管材/多尺寸类，SKU价差必超7倍）；规则见 selection-rules.md。命中或认不准的品跳过，不提交。
@@ -53,12 +64,23 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 ### Step 0 登录检查（人工接管，进入Step3前做即可）
 - Step1/2 接口取候选匿名即可，不需要登录。到 Step3 进 ERP 前，导航快递助手ERP任意页面，若被重定向到登录页或 `blocked=auth`，调用 `interaction.request_action(type="browserControl")` 请用户登录；返回后重新 `bu.snapshot()` 验证登录态再继续。
 
-### Step 1 接口拉榜单 + AI判定最优商品（全自动，不停下问人）
+### Step 1B LinkFox 真实需求发现（模式B·A在前，替代 Step 1 取候选）
+
+> 模式B 入口。当用户选择"LinkFox-A在前"时用本步替代 Step 1 的遨虾取候选；两者互斥，下游 Step2 一致。
+
+- Agent 调 LinkFox MCP `mcp__linkfox__proxy_call` → `toolName: youying/shopee/getProductInfos`（`station`/`keyword`/`soldMin`/`orderBy=sold`/`orderByType=DESC`/`page=1`/`pageSize`），把返回体存 `demand_data/linkfox_<site>_<kw>.json`（契约见 `references/linkfox-demand-selection.md`）。
+- 跑 `python3 scripts/linkfox_demand.py --site <站> --kw <词>`：标题级红线过滤（品牌/IP/授权字样）→ 真实需求信号打分（sold/payment/rating/ratings/price/skuNumber）→ 输出 `demand_data/lf_candidates.json`+`.csv`（按 score 降序，仅 passed）。
+- **主图级 IP 核查（Agent 必做，脚本扫不了图）**：对 `lf_candidates.csv` 每条候选的 `imageUrl` 用视觉确认无知名角色印花/造型，命中或拿不准保守跳过，不进 Step2。
+- **站点对齐**：`station` 只取 `erp_api_client.py shops --platform shopees` 确认的轻出海开放站，否则选出来没店可铺。
+- **预算纪律**：在 `LF_BUDGET` 内执行；列表空/报错即停报，不自动换词/放宽/翻页/重试；`shopee/product/detail` 任何调用单独确认、单次一链接。
+- 输出喂 Step2：用 `title` 抽核心词 → Step2 `search --keyword`；用 `imageUrl` → Step2 `search-image --image-url`。
+
+### Step 1（模式A·遨虾榜单，免费默认）接口拉榜单 + AI判定最优商品（全自动，不停下问人）
 - 用 `scripts/aibuy_rank_client.py`：`sites` 选站点 → `tabs` 选榜（热销/飙升/新品）→ `categories` 逐层选类目(L1/L2/L3) → `items` 分页导出候选 CSV/JSON。命令与字段见 `references/api-candidates.md` 第2节。
 - **榜单默认口径（新店/新账号，2026-10 更新）**：默认选 **飙升榜 `overseas_soaring_list` ＋ 新品榜 `overseas_new_product_list`**（抓刚起量的潜力款，避开已成红海的热销品）；热销榜 `overseas_hot_selling_list_v1` 仅作风向验证。用户明确要求跟热销时除外。
-- **输入参数组（Step1 可选，缺省用默认口径，规则见 `references/selection-rules.md` 第七节）**：`--strategy newbie|volume|premium|custom`（默认 `newbie`，展开站点组合：新手=**MY+PH**、放量=ID+VN、精品=SG+TH/MY、自定义=用户站点列表）、`--market blue|red|balanced`（默认 `blue`：蓝海=飙升+新品、红海=热销+飙升、均衡=三榜合并）、`--price-band <客单价带>`、`--budget <数量/预算>`、`--cats <类目白名单>`、`--weight-max <kg>`（默认 1.0，轻小件优先）。用户显式指定参数即覆盖默认口径；未指定按第七节映射展开执行。站点/榜单/类目仍按脚本参数切换，策略只决定"拉哪些站点×榜单×类目的组合"。
+- **输入参数组（Step1 可选，缺省用默认口径，规则见 `references/selection-rules.md` 第七节）**：`--strategy newbie|volume|premium|custom`（默认 `newbie`，展开站点组合：新手=**MY+PH**、放量=ID+VN、精品=SG+TH/MY、自定义=用户站点列表）、`--market blue|red|balanced`（默认 `blue`：蓝海=飙升+新品、红海=热销+飙升、均衡=三榜合并）、`--price-band <客单价带>`、`--budget <数量/预算>`、`--cats <类目白名单>`（默认 空=高需求白名单：手机配件/女装/美妆个护/配饰/轻小家居收纳，排除包装/胶带卷材/汽配）、`--weight-max <kg>`（默认 1.0，轻小件优先）。用户显式指定参数即覆盖默认口径；未指定按第七节映射展开执行。站点/榜单/类目仍按脚本参数切换，策略只决定"拉哪些站点×榜单×类目的组合"。
 - 站点/榜单/类目通过参数切换，不存在浏览器 `back` 丢状态问题；每榜封顶约500条，`cateId` 与 `cateLevel` 必须同层。
-- **AI 自动执行筛选与打分（规则见 `references/selection-rules.md`），不向用户请求确认：**
+- **AI 自动执行筛选与打分（规则见 `references/selection-rules.md`），不向用户请求确认：** 注意：本链路接口无 Shopee 销量/关键词搜索量（供给侧盲选），Step1 打分须叠加 selection-rules 第二节"需求侧信号门槛"——默认守高需求类目（手机配件/女装/美妆个护/配饰/轻小家居收纳），排除包装/胶带卷材/汽配，否则易重蹈"224 个已上架品零出单"覆辙。
   1. 按 rankId 去重；
   2. 硬红线自动剔除（品牌侵权、动漫/卡通/影视IP联名、液体化工、带电、食品保健医疗/宠物粮、宗教、易碎、活体），标题+主图双查，命中或认不准直接跳过；
   3. 自动剔除倒挂（下游人民币价 ≤ 1688同款中位价）、同款数≥3000 极度拥挤、平价微利；
@@ -109,10 +131,11 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 
 ### Step 6 发布记录统计（接口优先，终态需等待）
 - **接口（默认）**：`python3 scripts/erp_api_client.py logs --months 1 --out ./erp_data`，输出按货源ID逐条归类 + 状态分布 + 失败原因（`status`：success=发布成功、fail=发布失败、processing=发布中、examine=审核中）。统计口径见下；命令见 `references/erp-api.md` 第3节。
+- **⚠️ 逐站点真监控（必做，漏看会误判"全成功"）**：`python3 scripts/erp_api_client.py sites --months 1 --ids <本次货源ID> --out ./erp_data`。`logs` 顶层 `status=success` 只代表"刊登任务提交成功"，**轻出海把商品分发到 7 站（BR/MX/MY/PH/TH/TW/VN）独立二审，站点级失败只写在 `sitePublishStatusList` 里，顶层仍是 success**。`sites` 命令专门提取逐站点状态，输出 `sites_status.csv`（站点级）+ `sites_summary.csv`（商品级，含失败站点与原因归类）。**发布后必须跑 `sites` 才算真监控**，只看 `logs` 会漏掉全部站点级失败。
 - **失败自动归因（推荐）**：`python3 scripts/erp_api_client.py logs --months 1 --advice --out ./erp_data`，失败记录自动对照 selection-rules 第五节归因库，附加「严重度/处理建议」列（整品失败=弃品换单规格、可重试=改后重提、单站点=忽略或补站点、撞红线=剔除）；未收录的抄录原文人工归因，CSV/JSON 同写。
 - **失败处置策略（按归因级别处置，不要全部进编辑页改；Shopee 校验的是提交的规格/图片/库存数据，改 1688 原品无效，除非重采同步）**：整品失败（规格价差>7倍）→ 直接弃品换单规格offer，不编辑；图片防盗链/404 → 重采刷新即可，不是商品问题；规格结构缺漏（属性为空/层级超2层/映像错乱）→ 编辑采集箱商品规格后保存重提；单站点（层变体名重复）→ 可忽略或补该站点重提；原因为空 → 打开 ERP 发布记录页人工查该货源ID站点级状态再归因，勿盲目重提。判定细则见 selection-rules 第五节处置时机速查。
 - **浏览器兜底**：接口报错/改版时进「Shopee轻出海-发布记录」按货源ID逐条归类，代码见 references/browser-recipes.md 第6节。
-- 审核/上传为异步，现场等待不改变终态；记录初始快照，告知用户稍后刷新复核。
+- 审核/上传为异步，现场等待不改变终态；记录初始快照，告知用户稍后刷新复核（**`sitePublishStatusList` 异步回填，提交后等 5–10 分钟再查才是终态**）。
 - 终态回来后用 `published_ledger.py status --ids <offerId> --status 发布成功/发布失败` 更新台账；发布失败的按归因库处理，不在台账里自动删除。
 
 ## 状态口径（务必区分，不可混算）
@@ -127,6 +150,19 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 - **最终发布成功率** = 发布成功数 / 提交数（等平台审核后才可得）。
 - **出单** 是更后置的真实订单结果，与发布成功率无关，不得用"铺完"推断"会出单"。
 
+## 已知坑与规避（实测沉淀，必读）
+
+| # | 坑 | 规避 |
+|---|---|---|
+| 1 | **监控盲点**：`logs` 顶层 `status=success` 只代表"刊登任务提交成功"，轻出海把商品分发到 7 站（BR/MX/MY/PH/TH/TW/VN）独立二审，**站点级失败只写在 `sitePublishStatusList`，顶层仍 success**。只看 `logs` 会误判"全成功" | 发布后必跑 `sites` 命令查逐站状态（`sitePublishStatusList`），不要只看 `logs` |
+| 2 | **站点数≠选品站**：轻出海商户店默认全 7 站分发，失败集中在难站 **BR/MX/VN**（葡/西/越语校验最严、翻译服务不稳），目标站 MY/PH 反而稳 | 选品/铺货按"全站最严"准备；难站失败要有补站重提预案，不要以为只铺 MY+PH |
+| 3 | **多规格品站级失败**：手机绳/穿戴甲/发夹等多规格品推 BR/MX/PH/VN 报"规格选项名称重复"（变体名去重失败） | 发布前强制变体名唯一；难站（BR/MX/VN）豁免多规格或换单规格 offer；`repair_erp_item.py` 可清规格层 |
+| 4 | **VN 翻译失败**：VN 站常见 `Name translate failed`（标题翻译服务瞬时失败，长堆词标题更易触发） | 视为瞬时错误，补站重提 VN 即可；发布前精简标题（去堆词）降触发率 |
+| 5 | **状态异步回填**：`sitePublishStatusList` 在提交后数分钟才回填，刚提交就查会全空/全 SUCCESS | 提交后等 5–10 分钟再查 `sites` 终态，别立刻下"全成功"结论 |
+| 6 | **ERP token ≈30 天过期**：`exp` 到期后用 `sites`/`logs` 返 703 | 跑查询前先 `token check`；过期重新从浏览器导出覆盖 `erp_token.txt` |
+
+> 根因归类（12 个站点失败实测）：多规格品的"规格选项名称重复"（BR/MX/PH/VN，7 次）+ VN 站"标题翻译失败"（瞬时，5 次）。两者都在选品/铺货阶段可前置规避。
+
 ## References
 - `references/api-candidates.md`：Step1/2 只读接口说明、命令、字段、口径警告与回退方式。取候选前必读。
 - `references/erp-api.md`：Step3-6 ERP 接口（采集提交/采集箱/发布记录/店铺/铺货提交）契约、token 维护、命令、已知坑与回退方式。采集/对账/去重/统计/店铺预查/铺货提交前必读。
@@ -140,3 +176,5 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 - `scripts/clean_title.py`：标题清洗（单条 clean / 批量 clean-all；自动剔除平台名亚马逊/ebay/速卖通等+行话前缀跨境/外贸/出口/原单等；支持 --dry-run；写回采集箱并回读验证）。Step4.6 用。
 - `scripts/repair_erp_item.py`：发布失败商品结构修复（`--mode`：single_tier 规格层精简到1层并同步清 skuPropertyList / price_cap 删极端价格SKU压价差≤7倍 / fix_imgs 删宽高比超限图 / unify_pic 变体三图字段统一主图；`--keep-title` 防标题被原样回写）。失败归因处置按 selection-rules 第五节速查。
 - `scripts/published_ledger.py`：Step4.5 本地已发台账（check/append/list，纯标准库）。
+- `scripts/linkfox_demand.py`：模式B·LinkFox 真实需求选品处理（读 `demand_data/linkfox_*.json`，标题级红线 + 真实需求打分，输出 `lf_candidates.json`/`.csv` 喂 Step2）。
+- `references/linkfox-demand-selection.md`：模式B 调用契约、站点对齐、预算治理、红线、打分与 Step2 衔接。

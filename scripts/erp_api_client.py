@@ -11,16 +11,19 @@ erp_api_client.py — 快递助手ERP跨境版 接口客户端（Step3/4/4.5/5/6
   - 请求头必须带  appType: 3                    （跨境/轻出海数据域开关，缺它返回空 list）
   - 不需要 Cookie、无请求签名。错误码 703=token 缺失/失效；707=操作过于频繁（需降频）。
 
-token 获取：
-  - 方式A（推荐）：浏览器登录态内执行下面这段（bu.js），把输出存到 erp_token.txt：
+token 获取与刷新（已自动化）：
+  - 存储优先级：环境变量 ERP_QNQUERYSTRING → ~/.workbuddy/secrets/erp_qnquerystring（600，不随 skill 同步/提交）→ 旧 scripts/erp_token.txt（首次自动迁移）。
+  - 浏览器抓取 JS（在 erp.kuaidizs.cn 页面 Console 执行，或交给 Agent 用浏览器自动化执行）：
       (function(){return sessionStorage.getItem('qnquerystring')||localStorage.getItem('templateUserToken')||'';})()
-  - 方式B：python3 erp_api_client.py token --set <token>
-  - 方式C：环境变量 ERP_TOKEN
+  - 手动：python3 erp_api_client.py token --set <token>
+  - 过期治理：每个命令前置 exp gate；token 缺失/过期即尝试从浏览器（本机落盘扫描 + Agent 浏览器自动化）重新抓取，失败才提示手动登录。
 
 用法：
-  python3 erp_api_client.py token --check                     # 校验 token 有效性
+  python3 erp_api_client.py token --check                     # 校验 token 有效性（含 exp 剩余时长）
+  python3 erp_api_client.py token --decode                    # 解码 JWT payload 与过期时间
   python3 erp_api_client.py items [--page N] [--size N] [--unclaimed] [--ids 1,2,3] [--out DIR]
   python3 erp_api_client.py logs  [--months N] [--status success|fail|processing|examine] [--ids 1,2,3] [--out DIR]
+  python3 erp_api_client.py sites [--months N] [--ids 1,2,3] [--out DIR]   # 逐站点真监控(提取 sitePublishStatusList，ERP顶层status=success≠各站点成功)
   python3 erp_api_client.py shops [--platform shopees] [--out DIR]   # Step5 铺货前预查店铺
   python3 erp_api_client.py collect --ids 1,2,3 [--out DIR]          # Step3 链接采集（写操作，提交 offerId 清单）
   python3 erp_api_client.py distribute --ids 1,2,3 [--shop SELLERID] [--out DIR]  # Step5 铺货提交（写操作）
@@ -31,9 +34,11 @@ token 获取：
 接口为未公开内部接口，无 SLA，前端改版会断；报错即回退 references/browser-recipes.md 浏览器流程。
 """
 import argparse
+import base64
 import csv
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -92,29 +97,192 @@ def _advice_for(fail_reason):
                 return level, advice
     return None
 
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
+# Token 存储：优先 env ERP_QNQUERYSTRING；其次 ~/.workbuddy/secrets/erp_qnquerystring（600，不随 skill 同步/提交）；
+# 兼容旧位置 scripts/erp_token.txt（首次读到自动迁移）。严禁把 token 写进 skill 目录或提交。
+SECRETS_DIR = os.path.expanduser("~/.workbuddy/secrets")
+TOKEN_FILE = os.path.join(SECRETS_DIR, "erp_qnquerystring")
+LEGACY_TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
+EXP_BUFFER = 300  # 提前 5 分钟视为将过期，触发主动刷新
+_ACTIVE_TOKEN = None  # gate 解析出的有效 token，本次运行内最高优先级（避免 env 过期 token 遮蔽刷新结果）
+
+_BUY_JS = "(function(){return sessionStorage.getItem('qnquerystring')||localStorage.getItem('templateUserToken')||'';})()"
 
 
-def _load_token(args):
-    tok = getattr(args, "token", None) or os.environ.get("ERP_TOKEN") or ""
-    if not tok and os.path.exists(TOKEN_FILE):
+def _b64d(s):
+    s += "=" * (-len(s) % 4)
+    try:
+        return base64.urlsafe_b64decode(s)
+    except Exception:
+        return b""
+
+
+def decode_jwt(token):
+    """返回 (payload dict, exp)；非法返回 (None, None)。"""
+    try:
+        parts = (token or "").split(".")
+        if len(parts) != 3:
+            return None, None
+        payload = json.loads(_b64d(parts[1]))
+        return payload, payload.get("exp")
+    except Exception:
+        return None, None
+
+
+def token_remaining(token):
+    _, exp = decode_jwt(token)
+    if not exp:
+        return None
+    return exp - int(time.time())
+
+
+def token_state(token):
+    """返回 (状态, 剩余秒)：missing / expired / expiring(<24h) / valid / unknown。"""
+    if not token:
+        return "missing", None
+    rem = token_remaining(token)
+    if rem is None:
+        return "unknown", None
+    if rem <= 0:
+        return "expired", rem
+    if rem < 86400:
+        return "expiring", rem
+    return "valid", rem
+
+
+def _fmt_rem(rem):
+    if rem is None:
+        return "?"
+    rem = int(rem)
+    if rem <= 0:
+        return f"已过期{-rem}s"
+    d, r = divmod(rem, 86400)
+    h, r = divmod(r, 3600)
+    m, s = divmod(r, 60)
+    if d:
+        return f"{d}天{h}时{m}分"
+    if h:
+        return f"{h}时{m}分"
+    return f"{m}分{s}秒"
+
+
+def _save_token(tok):
+    os.makedirs(SECRETS_DIR, exist_ok=True)
+    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+        f.write(tok.strip())
+    try:
+        os.chmod(TOKEN_FILE, 0o600)
+    except Exception:
+        pass
+
+
+def _load_token_raw(args):
+    if _ACTIVE_TOKEN:  # gate 已解析的有效 token，本次运行内优先
+        return _ACTIVE_TOKEN
+    tok = getattr(args, "token", None) or ""
+    if tok:
+        return tok.strip()
+    tok = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN") or ""
+    if tok:
+        return tok.strip()
+    if os.path.exists(TOKEN_FILE):
         tok = open(TOKEN_FILE, "r", encoding="utf-8").read().strip()
-    if not tok:
-        sys.exit("[erp] 未找到 token：先登录 ERP 后用 bu.js 导出，或 python3 erp_api_client.py token --set <token>")
-    return tok
+        if tok:
+            return tok
+    if os.path.exists(LEGACY_TOKEN_FILE):  # 一次性迁移
+        tok = open(LEGACY_TOKEN_FILE, "r", encoding="utf-8").read().strip()
+        if tok:
+            _save_token(tok)
+            print(f"[erp][迁移] 已从旧位置 {LEGACY_TOKEN_FILE} 迁移到 {TOKEN_FILE}（旧文件可删）")
+            return tok
+    return ""
 
 
-def _post(path, body, args):
+def _scan_chrome_storage():
+    """best-effort：从本机 Chrome 的 Local/Session Storage 落盘文件扫 erp 的 JWT（无需启动浏览器）。
+    若用户关闭了 ERP 标签页，sessionStorage 可能未落盘，返回 None，交由 Agent 浏览器自动化兜底。"""
+    base = os.path.expanduser("~/Library/Application Support/Google/Chrome/Default")
+    if not os.path.isdir(base):
+        return None
+    dirs = [os.path.join(base, "Local Storage/leveldb"), os.path.join(base, "Session Storage")]
+    pat = re.compile(rb"eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}")
+    now = int(time.time())
+    for d in dirs:
+        if not os.path.isdir(d):
+            continue
+        for fn in os.listdir(d):
+            if not (fn.endswith(".log") or fn.endswith(".ldb")):
+                continue
+            try:
+                data = open(os.path.join(d, fn), "rb").read()
+            except Exception:
+                continue
+            for m in pat.finditer(data):
+                tok = m.group(0).decode("ascii")
+                payload, exp = decode_jwt(tok)
+                if exp and exp > now and payload and (payload.get("iss") == "jwt_auth0" or "userId" in payload):
+                    return tok
+    return None
+
+
+_REFRESH_GUIDE = """[erp] token 缺失或已过期，需要刷新。请任选其一：
+  ① 自动（推荐）：让 Agent 用浏览器打开 erp.kuaidizs.cn 并执行
+       %s
+     取出最新 token 后自动写入 %s。
+  ② 手动：浏览器登录 erp.kuaidizs.cn → F12 Console 执行上面那段 JS → 复制输出 →
+       python3 erp_api_client.py token --set <token>
+  （若浏览器显示登录页，请先登录 ERP 账号，再执行上面任一步。）""" % (_BUY_JS, TOKEN_FILE)
+
+
+def refresh_from_browser():
+    """尝试从浏览器获取最新 token：先本机落盘扫描（无需启动浏览器），失败返回 None。
+    Agent 侧会用浏览器自动化（workbuddy-browser-use）兜底执行 _BUY_JS 抓取。"""
+    return _scan_chrome_storage()
+
+
+def ensure_token(args):
+    """所有 ERP 命令前置：保证手里有未过期 token；否则尝试浏览器刷新，失败则清晰中止。"""
+    global _ACTIVE_TOKEN
+    tok = _load_token_raw(args)
+    state, rem = token_state(tok)
+    if state == "valid":
+        _ACTIVE_TOKEN = tok
+        return tok
+    if state == "expiring":
+        if rem is not None and rem < EXP_BUFFER:
+            print(f"[erp][token] 将在 {_fmt_rem(rem)} 后过期，尝试从浏览器刷新...")
+            fresh = refresh_from_browser()
+            if fresh:
+                _save_token(fresh)
+                _ACTIVE_TOKEN = fresh
+                print(f"[erp][token] 已从浏览器刷新，剩余 {_fmt_rem(token_remaining(fresh))}")
+                return fresh
+            print(f"[erp][警告] 浏览器刷新失败，仍用当前 token（剩余 {_fmt_rem(rem)}）")
+        _ACTIVE_TOKEN = tok
+        return tok
+    # missing / expired / unknown(无exp)
+    print(f"[erp][token] 状态={state}，尝试从浏览器重新抓取...")
+    fresh = refresh_from_browser()
+    if fresh:
+        _save_token(fresh)
+        _ACTIVE_TOKEN = fresh
+        print(f"[erp][token] 已从浏览器刷新，剩余 {_fmt_rem(token_remaining(fresh))}")
+        return fresh
+    print(_REFRESH_GUIDE)
+    sys.exit(2)
+
+
+def _post(path, body, args, _retried=False):
     global _last_ts
     now = time.time()
     if now - _last_ts < MIN_INTERVAL:
         time.sleep(MIN_INTERVAL - (now - _last_ts))
     _last_ts = time.time()
+    tok = _load_token_raw(args)
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(BASE + path, data=data, method="POST")
     for k, v in HEADERS.items():
         req.add_header(k, v)
-    req.add_header("qnquerystring", _load_token(args))
+    req.add_header("qnquerystring", tok)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
@@ -129,8 +297,15 @@ def _post(path, body, args):
     if not j.get("success"):
         code = j.get("errorCode")
         msg = j.get("errorMessage", "")
-        if code == 703 or "token" in msg:
-            sys.exit(f"[erp] token 失效(703)：请重新登录 ERP 并刷新 erp_token.txt")
+        if code == 703 or "token" in msg.lower():
+            if not _retried:
+                fresh = refresh_from_browser()
+                if fresh:
+                    _save_token(fresh)
+                    print("[erp][token] 已从浏览器刷新，重试请求")
+                    return _post(path, body, args, _retried=True)
+            print(_REFRESH_GUIDE)
+            sys.exit(2)
         if code == 707:
             sys.exit(f"[erp] 触发限流(707)：{msg}。请等待后再试，或调大 MIN_INTERVAL")
         sys.exit(f"[erp] 接口错误 {path}: code={code} msg={msg}")
@@ -229,14 +404,29 @@ def cmd_token(args):
         tok = args.token or ""
         if not tok:
             sys.exit("用法: erp_api_client.py token --set <token>")
-        with open(TOKEN_FILE, "w", encoding="utf-8") as f:
-            f.write(tok.strip())
-        print(f"[erp] token 已保存: {TOKEN_FILE}")
+        _save_token(tok)
+        st, rem = token_state(tok)
+        print(f"[erp] token 已保存: {TOKEN_FILE} (权限 600)")
+        print(f"[erp] 状态={st} 剩余={_fmt_rem(rem)}")
     elif args.action == "check":
+        tok = _load_token_raw(args)
+        st, rem = token_state(tok)
+        print(f"[erp] 当前 token 状态={st} 剩余={_fmt_rem(rem)}")
+        if st in ("missing", "expired"):
+            print(_REFRESH_GUIDE)
+            sys.exit(2)
         d = _post("/index/platformShop/getPlatformShops", {"pageNo": 1, "pageSize": 5}, args)
         print(f"[erp] token 有效，店铺接口响应: total={d.get('total')} rows={len(d.get('list') or [])}")
+    elif args.action == "decode":
+        tok = _load_token_raw(args)
+        payload, exp = decode_jwt(tok)
+        if not payload:
+            sys.exit("[erp] 无 token 或不是合法 JWT")
+        print(json.dumps(payload, ensure_ascii=False, indent=1))
+        exp_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp)) if exp else "?"
+        print(f"[erp] exp={exp} ({exp_str} UTC+8) 剩余={_fmt_rem(token_remaining(tok))}")
     else:
-        print("用法: token --set <token> | --check")
+        print("用法: token --set <token> | --check | --decode")
 
 
 def _pick(row, *keys):
@@ -463,12 +653,97 @@ def cmd_shops(args):
     print(f"  CSV : {csv_path}\n  JSON: {json_path}")
 
 
+def cmd_sites(args):
+    """逐站点发布状态监控（Step6 真监控）：从 queryLogs 的 sitePublishStatusList /
+    extInfo.CROSS_MULTINATIONAL_DISTRIBUTION_RESULT 提取每个站点的成功/失败与原因。
+
+    ⚠️ 关键认知：ERP 顶层 status=success 仅表示『刊登任务提交成功』，不代表各站点平台审核通过；
+       逐站点失败只藏在 sitePublishStatusList 里（BR/MX/PH/VN 等站点独立二审）。只看 logs 顶层
+       status 会漏掉全部站点级失败。本命令即『轻出海站点发布状态接口』的查询封装。"""
+    months = max(1, getattr(args, "months", 1))
+    ids = [i.strip() for i in (args.ids or "").split(",") if i.strip()]
+    all_recs = []
+    seen = set()
+    for m in range(months):
+        end_ts = time.time() - m * 30 * 86400
+        start_ts = end_ts - 30 * 86400
+        start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start_ts))
+        end = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end_ts))
+        body = {"pageNo": 1, "pageSize": 100, "startTime": start, "endTime": end,
+                "fromPlatformList": ["1688"], "toPlatformList": ["shopees"]}
+        if args.status:
+            body["status"] = args.status
+        if ids:
+            body["fromItemIdList"] = ids  # 货源ID(源商品)筛选
+        page = 1
+        while True:
+            body["pageNo"] = page
+            d = _post("/item/distribute/queryLogs", body, args)
+            lst = d.get("list") or []
+            total = d.get("total", 0)
+            for it in lst:
+                key = (it.get("taskId"), it.get("createTime"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                all_recs.append(it)
+            if page * 100 >= total or not lst:
+                break
+            page += 1
+            if page > 50:
+                break
+    site_rows = []
+    item_summary = []
+    reason_counter = {}
+    for it in all_recs:
+        ext = it.get("extInfo") or {}
+        src = str(ext.get("ITEM_SOURCE_NUM_IID") or it.get("itemId") or "")
+        title = _pick(it, "title", "fromTitle")
+        sps = it.get("sitePublishStatusList") or []
+        if not sps:  # 备用：解析 CROSS_MULTINATIONAL_DISTRIBUTION_RESULT
+            raw = ext.get("CROSS_MULTINATIONAL_DISTRIBUTION_RESULT") or ""
+            try:
+                sps = json.loads(raw)
+            except Exception:
+                sps = []
+        norm = []
+        for s in sps:
+            site = str(s.get("siteName") or s.get("site") or s.get("region") or "")
+            st = str(s.get("status") or "")
+            fr = s.get("failReason") or s.get("error") or ""
+            norm.append((site, st, fr))
+        failed = [n for n in norm if n[1].upper() != "SUCCESS"]
+        for site, st, fr in norm:
+            site_rows.append({"货源ID": src, "标题": title, "站点": site, "状态": st, "失败原因": fr})
+        for _, _, fr in failed:
+            if "规格选项名称重复" in fr:
+                reason_counter["规格选项名称重复(多规格品)"] = reason_counter.get("规格选项名称重复(多规格品)", 0) + 1
+            elif "translate" in fr.lower() or "翻译" in fr:
+                reason_counter["标题翻译失败(瞬时,多现于VN)"] = reason_counter.get("标题翻译失败(瞬时,多现于VN)", 0) + 1
+            else:
+                reason_counter[fr[:30]] = reason_counter.get(fr[:30], 0) + 1
+        item_summary.append({
+            "货源ID": src, "标题": title, "整品态": it.get("status"),
+            "逐站总结": "全部成功" if not failed else f"{len(failed)}站失败",
+            "失败站点": ",".join(n[0] for n in failed),
+            "失败原因": "; ".join(sorted(set(n[2] for n in failed))),
+        })
+    csv1, json1 = _write_out(args, "sites_status", site_rows)
+    csv2, json2 = _write_out(args, "sites_summary", item_summary)
+    print(f"[erp] 逐站点监控: 商品 {len(item_summary)} 款")
+    n_fail_item = sum(1 for r in item_summary if r["逐站总结"] != "全部成功")
+    print(f"  有失败站点的商品: {n_fail_item} 款；失败站点合计: {sum(reason_counter.values())}")
+    print(f"  失败原因归类: {json.dumps(reason_counter, ensure_ascii=False)}")
+    print(f"  明细: 站点级 CSV {csv1} / JSON {json1}")
+    print(f"  汇总: 商品级 CSV {csv2} / JSON {json2}")
+
+
 def main():
     p = argparse.ArgumentParser(description="快递助手ERP 只读接口客户端")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pt = sub.add_parser("token", help="token 管理")
-    pt.add_argument("action", choices=["set", "check"])
+    pt = sub.add_parser("token", help="token 管理（set/check/decode）")
+    pt.add_argument("action", choices=["set", "check", "decode"])
     pt.add_argument("--token", default="")
 
     pi = sub.add_parser("items", help="公共采集箱列表")
@@ -499,22 +774,32 @@ def main():
     pd.add_argument("--shop", default="", help="目标店铺 sellerId（默认取首个有效授权店铺）")
     pd.add_argument("--out", default="")
 
-    for sp in (pi, pl, ps, pc, pd):
+    pst = sub.add_parser("sites", help="逐站点发布状态监控（轻出海真监控：提取 sitePublishStatusList）")
+    pst.add_argument("--months", type=int, default=1, help="按月循环拉取 N 个月历史（接口单窗限31天）")
+    pst.add_argument("--status", default="", choices=["", "success", "fail", "processing", "examine"])
+    pst.add_argument("--ids", default="", help="按货源ID筛选，逗号分隔")
+    pst.add_argument("--out", default="")
+
+    for sp in (pi, pl, ps, pc, pd, pst):
         sp.add_argument("--token", default="")
     args = p.parse_args()
 
     if args.cmd == "token":
         cmd_token(args)
-    elif args.cmd == "items":
-        cmd_items(args)
-    elif args.cmd == "logs":
-        cmd_logs(args)
-    elif args.cmd == "shops":
-        cmd_shops(args)
-    elif args.cmd == "collect":
-        cmd_collect(args)
-    elif args.cmd == "distribute":
-        cmd_distribute(args)
+    else:
+        ensure_token(args)  # 前置 exp gate：保证 token 有效，否则浏览器刷新/清晰中止
+        if args.cmd == "items":
+            cmd_items(args)
+        elif args.cmd == "logs":
+            cmd_logs(args)
+        elif args.cmd == "shops":
+            cmd_shops(args)
+        elif args.cmd == "collect":
+            cmd_collect(args)
+        elif args.cmd == "distribute":
+            cmd_distribute(args)
+        elif args.cmd == "sites":
+            cmd_sites(args)
 
 
 if __name__ == "__main__":
