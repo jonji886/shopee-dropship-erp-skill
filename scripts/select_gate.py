@@ -30,7 +30,8 @@ select_gate.py — Shopee 轻出海 collect 前选品硬闸（2026-11-12 新增�
   python3 select_gate.py --csv <...> --no-demand-gate    # 跳过需求门槛（不推荐）
 
 CSV 列（UTF-8，带或不带 BOM 均可）：
-  offerId,title,priceLow,priceHigh,category,note[,imageUrl]
+  offerId,title,priceLow,priceHigh,category,note[,imageUrl][,collage]
+  imageUrl=候选主图URL（查 img_grade_url.json 账本提示 D/C 级）；collage=Step2 判定的拼图封面(1/0)。
 
 退出码：0=全部通过（可 collect）；1=存在 FAIL（禁止 collect，按 issue 修复或剔除）。
 纯本地只读，不联网、不看图；图片级红线（主图 IP 形象）仍需人工/多模态复核。
@@ -199,6 +200,12 @@ def check_row(row, demand_gate=True, extra_kw=None):
                        "msg": "含「可定制」：过 selection-rules 四附关卡1 三道检查（规格/模式/交付），"
                               "能力标签品铺货时按标准款卖"})
     # 7. 图集干净度（图片语言策略 2026-11-19，只查账本不联网）
+    # 7b. 拼图封面（collage 列，来自 Step2 AI 看图判定 is_collage）：官方封面禁多商品拼图
+    collage = (row.get("collage") or "").strip().lower()
+    if collage in ("1", "y", "yes", "true", "是"):
+        issues.append({"level": "WARN", "code": "img_collage",
+                       "msg": "主图为宫格拼图（官方封面规则 Single product 禁止）：铺货前从该 offer 图集"
+                              "挑一张单品图换为封面（选图即可，勿用抠图——会把整格商品都抠出来）"})
     img_url = (row.get("imageUrl") or "").strip()
     if img_url:
         g = IMG_LEDGER.get(img_url) or {}
@@ -230,7 +237,8 @@ def load_img_ledger():
         IMG_LEDGER = {}
 
 
-TEMPLATE_HEADER = ["offerId", "title", "priceLow", "priceHigh", "category", "note"]
+TEMPLATE_HEADER = ["offerId", "title", "priceLow", "priceHigh", "category", "note",
+                   "imageUrl", "collage"]
 
 
 def main():

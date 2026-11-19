@@ -101,7 +101,7 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 
 ### Step 2 接口检索1688现货 + AI自动匹配（全自动，不停下问人）
 - 对 Step1 选定的榜单品：`search --keyword`（标题抽核心词）与 `search-image --image-url`（用榜单 oppImageUrl）并行取1688候选，字段：offerId、起批价、1688月销、评分、起订量、供应商、标准offer链接。用法见 `references/api-candidates.md` 第3节。
-- **AI 自动匹配，不取第一条：**先过IP/品牌红线（读offer标题+主图，命中知名卡通/影视IP或"正版/联名/授权"即跳过，认不准也跳）；再按同类核对（标题/图与榜单品同类）、月销降序、评分≥4.0、起订量低、现货优先打分，自动选 1 个最优 offer；无合格候选则跳过该榜单品并记录原因，不强行发。
+- **AI 自动匹配，不取第一条：**先过IP/品牌红线（读offer标题+主图，命中知名卡通/影视IP或"正版/联名/授权"即跳过，认不准也跳）；**同一次看图顺带判定 `is_collage`（主图是否多商品宫格拼图，官方封面硬规则禁——拼图 offer 可保留但候选清单 collage 列记 1，铺货前从该 offer 图集挑单品图换封面；⚠️抠图对拼图无效）**与图集干净度参考（selection-rules 第5条 tiebreaker：同等条件 A/B 级主图优先，D 级有干净替代时不选）；再按同类核对（标题/图与榜单品同类）、月销降序、评分≥4.0、起订量低、现货优先打分，自动选 1 个最优 offer；无合格候选则跳过该榜单品并记录原因，不强行发。
 - 记录标准格式URL：`https://detail.1688.com/offer/<offerId>.html`，累积成清单交给 Step3。
 - 接口失效时回退 `references/browser-recipes.md` 第1/2节（浏览器切榜、点"找同款"提offer链接），匹配判定规则不变。
 
@@ -112,7 +112,7 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
   # 回填 offerId,title,priceLow,priceHigh,category,note 后：
   python3 scripts/select_gate.py --csv erp_data/selection_candidates.csv
   ```
-  退出码 **0** 才允许把 offerId 交给本步 collect；退出码 **1 禁止采集**。闸门机器校验：来源价≥2元、SKU价差≤3倍（官方全托管口径）、红线词（IP/品牌/液体化工/带电/食品保健/宗教/活体）、二维规格词（卷材/磅数分档）、包装/汽配默认禁入、**需求侧关键词命中**（自动叠加 `demand_data/whitelist.json` 白名单；无需求证据不铺，`--no-demand-gate` 跳过须在 note 写明理由）。历史教训：339 条发布记录里 92 款来源价<2元、44 款标题带行话全是门槛没被代码拦住漏进来的。脚本纯本地只读，图片级 IP 红线仍需人工/多模态复核。
+  退出码 **0** 才允许把 offerId 交给本步 collect；退出码 **1 禁止采集**。闸门机器校验：来源价≥2元、SKU价差≤3倍（官方全托管口径）、红线词（IP/品牌/液体化工/带电/食品保健/宗教/活体）、二维规格词（卷材/磅数分档）、包装/汽配默认禁入、**需求侧关键词命中**（自动叠加 `demand_data/whitelist.json` 白名单；无需求证据不铺，`--no-demand-gate` 跳过须在 note 写明理由）；**imageUrl 列查图集账本提示 D/C 级（图片语言策略）、collage 列提示拼图封面（官方封面禁多商品拼图，从图集挑单品图换封面，勿用抠图）**。历史教训：339 条发布记录里 92 款来源价<2元、44 款标题带行话全是门槛没被代码拦住漏进来的。脚本纯本地只读，图片级 IP 红线仍需人工/多模态复核。
 - **接口（默认）**：Step2 清单即 offerId，直接提交 `python3 scripts/erp_api_client.py collect --ids <逗号分隔>`（或 `--ids-file <清单文件>`，每行一个，支持纯ID/CSV首列/1688链接；单批≤500自动分批）。输出「成功 X、失败 Y、跳过 Z」，对应页面"本次共采集N个"口径。命令见 `references/erp-api.md` 第3节。
 - 失败的逐条核对 offerId（多为无效/已下架链接）后重试或剔除；**已采集过的 offerId 接口幂等算成功**，不会重复入库。
 - **浏览器兜底**：接口报错/改版时进「商品采集-链接采集」页，textarea 粘贴URL（Enter换行，单次最多500），点"开始采集"，代码见 `references/browser-recipes.md` 第3节。
