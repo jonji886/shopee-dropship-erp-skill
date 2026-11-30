@@ -109,6 +109,30 @@ def jload(p, default=None):
         return default if default is not None else {}
 
 
+def task_store():
+    """T2 task_id 贯通：台账句柄。故障返回 None，绝不阻塞编排主链（与 erp_api_client 口径一致）。"""
+    try:
+        db_dir = str(ROOT / "database")
+        if db_dir not in sys.path:
+            sys.path.insert(0, db_dir)
+        from task_store import TaskStore
+        return TaskStore()
+    except Exception as e:
+        print(f"  [task_id] 台账不可用（不阻塞）: {e}")
+        return None
+
+
+def resolve_task_id(store, offer_id):
+    """按货源ID取最新任务（同 offer 多次建单时取最后一条）。"""
+    if not store:
+        return None
+    try:
+        rows = store.find_by_offer(offer_id)
+        return rows[-1]["task_id"] if rows else None
+    except Exception:
+        return None
+
+
 def write_selection_csv(rows, path, anchor, category, note):
     fields = ["offerId", "title", "priceLow", "priceHigh", "category", "note",
               "imageUrl", "collage", "domestic_front_price", "opp_rmb_price"]
@@ -231,6 +255,7 @@ def main():
     result = {"run_id": a.run_id, "count": a.count, "anchor": a.anchor,
               "max_price": round(max_price, 2), "keywords": keywords,
               "dry_run": a.dry_run or not a.yes}
+    store = task_store()  # T2：台账句柄，None 时 task_id 链路整体降级不阻塞
 
     # ---------- 开工体检 ----------
     with timer.phase("开工体检"):
@@ -383,10 +408,14 @@ def main():
                 for c in codes:
                     if c == "price_spread":
                         # price_cap 属 C 类：本编排链写操作已由用户 --yes 授权，故显式 --approve
-                        run([PY, "scripts/repair_erp_item.py", "--num-iid", nid,
-                             "--erp-code", sid, "--mode", "price_cap", "--keep-title", title,
-                             "--approve"],
-                            f"price_cap {sid}", check=False)
+                        cmd = [PY, "scripts/repair_erp_item.py", "--num-iid", nid,
+                               "--erp-code", sid, "--mode", "price_cap", "--keep-title", title,
+                               "--approve"]
+                        # T2：该货源若已有台账任务（此前 distribute 建过单），透传 task_id 进 JSONL 链
+                        tid = resolve_task_id(store, sid)
+                        if tid:
+                            cmd += ["--task-id", tid]
+                        run(cmd, f"price_cap {sid}", check=False)
                         repaired.add(sid)
                     elif c in ("name_dup", "name_too_long"):
                         run([PY, "scripts/fix_sku_names.py", "fix", "--num-iid", nid],
@@ -460,6 +489,21 @@ def main():
         run([PY, "scripts/erp_api_client.py", "distribute", "--ids", ",".join(ids),
              "--out", "./erp_data"], "distribute", check=False)
 
+    # ---------- T2 task_id 贯通：distribute 已建/重开台账任务，按货源反查并续写 JSONL ----------
+    from task_logger import TaskLogger
+    task_ids = {i: resolve_task_id(store, i) for i in ids}
+    result["task_ids"] = {k: v for k, v in task_ids.items() if v}
+    tlogs = {}
+    for i, tid in task_ids.items():
+        if not tid:
+            continue
+        lg = TaskLogger(task_id=tid, out_dir=str(ERP_DATA / "logs"), quiet=True,
+                        extra={"item_id": i})
+        lg.event("batch_submitted", run_id=a.run_id, status="SUBMITTED")
+        tlogs[i] = lg
+    linked = sum(1 for v in task_ids.values() if v)
+    print(f"  task_id 贯通: {linked}/{len(ids)}（台账 events + erp_data/logs/run-*.jsonl 双链路）")
+
     # ---------- 轮询验收（替代固定 sleep 300） ----------
     with timer.phase("Step6 逐站验收(轮询)"):
         r = run([PY, "scripts/verify_publish.py", "--ids", ",".join(ids),
@@ -481,6 +525,13 @@ def main():
             for it in items]
         from collections import Counter
         print("  验收分布:", dict(Counter(it.get("acceptance") for it in items)))
+        for it in items:  # T2：验收结果续写 JSONL（status=终态判定）
+            lg = tlogs.get(str(it.get("source_id")))
+            if lg:
+                lg.event("verified", status=str(it.get("acceptance", "")),
+                         sites=f"{it.get('site_success', 0)}/{it.get('site_total', 0)}",
+                         failed=[f"{s.get('site')}:{s.get('category')}"
+                                 for s in it.get("failed_sites", [])])
 
     # ---------- 台账 + 回流 ----------
     with timer.phase("台账+回流"):
@@ -497,8 +548,14 @@ def main():
                  "--title", f"{a.run_id}:" + o["title"][:18],
                  "--shop", "jingshan轻出海商户店", "--status", st],
                 f"ledger {oid}", check=False)
+            lg = tlogs.get(oid)
+            if lg:  # T2：台账回写事件进 JSONL，链路尾闭合
+                lg.event("ledger_updated", status=st, run_id=a.run_id)
         run([PY, "scripts/backflow.py", "sync", "--logs", "./erp_data/publish_logs.csv"],
             "backflow sync", check=False)
+
+    for lg in tlogs.values():
+        lg.close()
 
     result["timing"] = timer.table()
     result["timing_spans"] = {k: round(v, 1) for k, v in timer.spans.items()}

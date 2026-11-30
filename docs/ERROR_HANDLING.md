@@ -44,5 +44,5 @@
 
 ## 已知遗留（如实记录）
 
-- `erp_api_client.py` 内部 `_post` 仍是旧「出错 sys.exit」风格（1021 行主客户端，本次只收口 token；全量切换 ERPClient 列为后续项——distribute 写路径超时目前仍可能 exit，恢复依赖台账对账提示）。
+- ~~`erp_api_client.py` 内部 `_post` 仍是旧「出错 sys.exit」风格~~ **已收口（2026-11-30 T3）**：`_post` 委托 `ERPClient.request(read_only=按 path 判定)`，AUTH 类仍 exit(2)，写超时/707 默认打印对账指引 exit(4) 且零重放；`cmd_collect`/`cmd_distribute` 带 `recovery_ok=True` 显式处置（distribute 本批任务落 RECOVERY_PENDING）。Mock 冒烟见 `tests/integration/test_erp_api_client_mock.py`。
 - 业务 errorCode 除 703/707 外语义未验证，保留原码透传，不做猜测性映射。

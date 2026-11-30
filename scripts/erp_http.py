@@ -7,7 +7,7 @@ erp_http.py — 快递助手 ERP 内部接口统一请求层（2026-11-26 提效
   原 6 个脚本各写一份 post()，只有 MIN_INTERVAL 节流、没有 707 自动重试。
   批量操作（库存归一 20 条 = 60 次密集调用）触发 707 后整批标「拉详情失败」，
   只能靠外层循环 3 轮自愈，实测该段耗时 6 分 31 秒。
-  erp_api_client._post 有 707 退避，但默认 retries=0，等于关闭。
+  erp_api_client._post 曾自带 707 退避但默认近似关闭（2026-11-30 T3 起已改为委托 ERPClient，读写分离重试）。
 
 本模块把「令牌桶节流 + 707 指数退避 + 网络抖动重试」收口到一处，
 供 update_erp_item / prepublish_guard / fix_stock / fix_sku_names /

@@ -26,8 +26,49 @@ import time
 from types import SimpleNamespace
 
 import erp_api_client as client
+from task_logger import TaskLogger  # T2：task_id 贯通（JSONL 链路日志）
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(SCRIPT_DIR)
+_store_cache = []
+
+
+def get_store():
+    """台账句柄（懒加载）。故障返回 None，task_id 链路降级不阻塞重发主流程。"""
+    if not _store_cache:
+        try:
+            db_dir = os.path.join(_ROOT, "database")
+            if db_dir not in sys.path:
+                sys.path.insert(0, db_dir)
+            from task_store import TaskStore
+            _store_cache.append(TaskStore())
+        except Exception as e:
+            print(f"[警告] 任务台账不可用（task_id 链路降级，不阻塞）: {e}", file=sys.stderr)
+            _store_cache.append(None)
+    return _store_cache[0]
+
+
+def lookup_task_id(source_id):
+    """按货源ID反查最新台账任务；distribute 前可能不存在（返回 None），属正常。"""
+    store = get_store()
+    if not store:
+        return None
+    try:
+        rows = store.find_by_offer(source_id)
+        return rows[-1]["task_id"] if rows else None
+    except Exception:
+        return None
+
+
+def task_log(source_id, out_dir, event, **kw):
+    """按货源反查 task_id 并写一条 JSONL 事件；无任务时静默跳过。"""
+    tid = lookup_task_id(source_id)
+    if not tid:
+        return None
+    lg = TaskLogger(task_id=tid, out_dir=out_dir, quiet=True, extra={"item_id": str(source_id)})
+    lg.event(event, **kw)
+    lg.close()
+    return tid
 
 
 def read_ids(args):
@@ -130,15 +171,23 @@ def main():
     print("collect 已提交；等待采集箱刷新", args.collect_wait, "秒")
     time.sleep(max(0, args.collect_wait))
 
+    logs_dir = os.path.join(os.path.abspath(args.out), "logs")
     for sid in ids:
         row = {"source_id": sid, "steps": {}}
         manifest["items"].append(row)
+        lg = None
         try:
             item = query_identity(sid, api_args)
             if not item or not item.get("numIid"):
                 raise RuntimeError("重采后未获得新 numIid")
             num_iid = str(item["numIid"])
             row.update(num_iid=num_iid, claim_status=item.get("claimStatus"), title=item.get("title"))
+            # T2：反查台账任务（此前 distribute 建过单则有；首铺时为 None，distribute 后补链）
+            tid = lookup_task_id(sid)
+            if tid:
+                row["task_id"] = tid
+                lg = TaskLogger(task_id=tid, out_dir=logs_dir, quiet=True,
+                                extra={"item_id": sid})
             save()
             steps = [
                 ("clean_title", ["python3", "clean_title.py", "clean", "--num-iid", num_iid]),
@@ -147,8 +196,12 @@ def main():
                 # 2026-11-30 Phase 2：price_cap 为 C 类高风险（删SKU压价差）。
                 # 本链路已在入口要求用户显式 --execute，视为该批次人工授权，故带 --approve；
                 # 单独调用 repair_erp_item.py 时 C 类仍默认拦截。
+                # T2：--out 绝对路径（run_step cwd=scripts，避免快照落 scripts/erp_data）；
+                # 已有台账任务时透传 --task-id，修复事件进该任务 JSONL 链。
                 ("price_cap", ["python3", "repair_erp_item.py", "--num-iid", num_iid,
-                               "--erp-code", sid, "--mode", "price_cap", "--approve"]),
+                               "--erp-code", sid, "--mode", "price_cap", "--approve",
+                               "--out", os.path.abspath(args.out)]
+                 + (["--task-id", tid] if tid else [])),
             ]
             for name, cmd in steps:
                 print(sid, name, flush=True)
@@ -161,6 +214,9 @@ def main():
             row["steps"]["stock_clamp"] = {"changed": clamp_stock(num_iid, api_args)}
             save()
             time.sleep(2)
+            if lg:
+                lg.event("repairs_done", num_iid=num_iid,
+                         steps={k: v["returncode"] for k, v in row["steps"].items()})
             print(sid, "prepublish_guard", flush=True)
             rc, output = run_step(["python3", "prepublish_guard.py", "--source-ids", sid, "--out", run_dir], env)
             generic_report = os.path.join(run_dir, "prepublish_guard_report.json")
@@ -171,12 +227,21 @@ def main():
             row["guard_passed"] = rc == 0 and os.path.isfile(item_report)
             if rc == 0 and not row["guard_passed"]:
                 row["error"] = "guard 返回 0 但报告缺失，按失败阻断"
+            if lg:
+                lg.event("guard", status="PASS" if row["guard_passed"] else "FAIL",
+                         error_type=None if row["guard_passed"] else "GUARD_FAIL")
             save()
         except Exception as exc:
             row["error"] = str(exc)[:500]
             row["guard_passed"] = False
+            if lg:
+                lg.event("blocked", status="BLOCKED", error_type="RECOLLECT_FAIL",
+                         error=str(exc)[:200])
             save()
             print(sid, "BLOCKED:", row["error"], flush=True)
+        finally:
+            if lg:
+                lg.close()
 
     ok_ids = [x["source_id"] for x in manifest["items"] if x.get("guard_passed")]
     if ok_ids:
@@ -188,6 +253,17 @@ def main():
                                   "meaning": "HTTP success 仅表示请求被接受，不等于新任务已创建"}
         if rc == 0:
             manifest["submitted_ids"] = ok_ids
+            # T2：distribute 已为本批建/重开台账任务（created→transition 在台账 events），
+            # 补 submitted 事件与 task_id 进 JSONL，首铺（修复期无任务）也能还原完整链路
+            for sid in ok_ids:
+                t = task_log(sid, logs_dir, "republish_submitted", run=args.run_name,
+                             status="SUBMITTED")
+                if t:
+                    for x in manifest["items"]:
+                        if x["source_id"] == sid:
+                            x["task_id"] = t
+            manifest["task_ids"] = {x["source_id"]: x["task_id"]
+                                    for x in manifest["items"] if x.get("task_id")}
         save()
     verify_cmd = (f"python3 {os.path.join(SCRIPT_DIR, 'verify_publish.py')} --ids {','.join(ids)} "
                   f"--start \"{started_at}\" --out {os.path.abspath(args.out)}")

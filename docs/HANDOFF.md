@@ -71,7 +71,7 @@
 2. push 前安全检查（必做）：
    `git grep -nE "eyJ[A-Za-z0-9_-]{20,}\.eyJ"`（tracked 应为空）、
    `git ls-files | grep -iE "\.sqlite|\.jsonl|erp_token|\.env"`（应为空）、
-   `git grep -nE "18267758985|18267|真实手机号段"` 扫个人信息、
+   `git grep -nE "<真实手机号-已脱敏>"` 扫个人信息（历史遗留明文号，push 前务必用本地密钥库中的真实号重建正则扫描）、
    确认 `.gitignore` 含 `*.sqlite`/`logs/`/`*.jsonl`/`.pytest_tmp/`。
 
 ### T6（可选增强，非验收必需）

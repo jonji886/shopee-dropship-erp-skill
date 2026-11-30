@@ -44,12 +44,14 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 **动作分层（全自动选品铺货，仅登录类人工接管）：**
 - **AI自动（Agent直接做，不再停下来问人）**：拉候选（默认 LinkFox 需求数据，回退遨虾榜单）、按评分规则判定最优商品、红线自动剔除、倒挂/拥挤自动过滤、接口匹配1688现货、采集、对账、勾选店铺、沿用模板、提交铺货、发布记录统计。
 - **硬红线自动阻断（不发布，直接跳过该品）**：品牌侵权、动漫卡通/影视IP联名（Hello Kitty/迪士尼/漫威/宝可梦/奥特曼等，标题+主图双查）、液体/膏体/化工、电池/带电、食品/保健/医疗、宗教敏感、超重易碎、活物种苗、多规格组合品（卷材/管材/多尺寸类，SKU价差必超7倍）；规则见 selection-rules.md。命中或认不准的品跳过，不提交。
+- **人工批准（默认代码级拦截，非人工显式授权不得执行）**：C 类结构修复（single_tier/price_cap/unify_pic，删SKU/改层级/抹变体映射）——`repair_erp_item.py` 默认拒绝（退出码 2），仅编排链（run_batch `--yes` / recollect_republish `--execute` 已代传 `--approve`）或人工单独确认影响面后显式加 `--approve` 才执行；AI 不得自行扩大 `repair_safety.ALLOWED_FIELDS`。
 - **人工接管（Agent不得代做）**：ERP登录、短信/验证码、支付。
 
 **接口使用约定（Step1 默认 LinkFox / 回退遨虾 + Step2 遨虾 + Step3-6 ERP）：**
 - 只读命令（items/logs/shops）个人选品/对账、低频（脚本内置间隔：遨虾 ≥0.6s、ERP ≥1s），不批量抓取、不转售数据；collect/distribute 为写操作，仅对用户明确点名的 Step2 清单执行，不扩大范围。
 - 遨虾接口无 Shopee 销量/GMV/评分/关键词趋势（模式A 因此为供给侧盲选，仅作回退）；1688月销是供给侧热度，不等于下游好卖，不得据此推断出单。需求侧信号在默认链路里由 Step 1（模式B）的 LinkFox listing 级 `sold`/`payment`/`rating` 提供。
 - ERP 接口复用浏览器登录态 JWT（`qnquerystring` 头 + `appType:3`），token 失效即重新导出或回退浏览器，不绕登录。
+- **写操作恢复协议（代码级强制）**：collect/distribute/update 等写请求超时或返回 707 一律**不自动重放**（服务端可能已生效），先查 `logs`/`items` 对账确认实际状态再决定下一步（详见 `docs/ERROR_HANDLING.md`）；只读请求才允许重试。
 - 接口为未公开内部 mtop/HTTP、无SLA、前端改版会断；报错即回退浏览器兜底，不要反复硬刷。
 
 ## 执行前约定
@@ -148,9 +150,9 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 ### Step 4.5 去重检查（接口优先，提交前最后一道）
 对 Step2 清单逐个过两道去重，命中即从铺货清单剔除，不重复上架：
 1. **ERP发布记录比对（接口优先）**：`python3 scripts/erp_api_client.py logs --months 3-6 --ids <本次货源ID逗号分隔>`（或全量 `--months 3-6`），取返回的全部历史货源ID（**任意状态**：发布成功/审核中/发布中/发布失败都视为已提交过；中间态也算占用，避免审核期误重发）。命中的剔除。命令见 `references/erp-api.md` 第3节；接口失效时回退 `references/browser-recipes.md` 第7节。
-2. **本地已发台账比对**：`scripts/published_ledger.py check --ids <本次offerId逗号分隔> --ledger ./aibuy_data/published_offers.csv`，OCCUPIED 命中的剔除，只对 FREE 的继续。
+2. **本地已发台账比对**：`scripts/published_ledger.py check --ids <本次offerId逗号分隔> --ledger ./aibuy_data/published_offers.csv`，OCCUPIED 命中的剔除，只对 FREE 的继续。**后端已升级 SQLite（2026-11-30，首次运行自动迁移旧 CSV 并备份；应急回滚 `PUBLISHED_LEDGER_CSV=1`）。口径变更：FAILED（发布失败）不再占用可重提，仅 submitted/审核中/发布中/排队中/发布成功视为占用（旧版任意状态都占用）。**
 3. **跨链接同款**：标题归一化（去规格/促销/品牌词）后近似、主图雷同、同款中位价接近的，只保留打分最高的1个，其余剔除。
-- 两道都放行的清单才交给 Step5；提交成功后用 `published_ledger.py append` 把本次 offerId 写回台账。
+- 两道都放行的清单才交给 Step5；提交成功后用 `published_ledger.py append` 把本次 offerId 写回台账（CLI 与输出行格式不变，写操作已落 SQLite 并带事务/唯一约束，重复 append 幂等跳过）。
 - **例外**：用户明确要求重发已发布过的缺站/失败品时，不对旧采集箱身份反复 distribute，走 Step 5.5 的“删除旧身份→重新采集”流程。
 
 ### Step 4.6 标题清洗（接口直连，全自动，不暂停问人）
@@ -207,7 +209,7 @@ python3 scripts/llm_title_rewrite.py apply --tasks ./erp_data/rewrite_tasks.json
   python3 scripts/prepublish_guard.py --source-ids <本次货源ID逗号分隔> --out ./erp_data
   # 或 --source-ids-file <清单文件>
   ```
-  退出码 **0** 才允许 `distribute`；退出码 **1 禁止提交**。逐品拉采集箱详情本地预检（实测 157 个站点级失败全部可预判）：SKU数>0 / 规格名归一化唯一且≤20字符（治"规格选项名称重复"+翻译失败，命中→先跑 `fix_sku_names.py`）/ 属性层数≤2 / 价差≤3倍 / 库存 0–500000 / 标题无行话平台名（命中→`clean_title.py`）/ 主图非 sorry 占位 / **主图无中文（`pic_cn_text` FAIL，2026-11-19 图片语言策略：复用 `img_grade.py` 本地 OCR 分级，优先换干净 offer，救不回走 `aidge_client.py remove` 后重采）**。WARN 不阻断：标题>45字符（VN 翻译风险）、主图含英文/大段文字（C 级，瞄一眼是否促销字）、变体图不在主图集（`unify_pic` 会损失变体区分度，需用户明确选择，不自动执行）。报告落 `erp_data/prepublish_guard_report.json`。
+  退出码 **0** 才允许 `distribute`；退出码 **1 禁止提交**。逐品拉采集箱详情本地预检（实测 157 个站点级失败全部可预判）：SKU数>0 / 规格名归一化唯一且≤20字符（治"规格选项名称重复"+翻译失败，命中→先跑 `fix_sku_names.py`）/ 属性层数≤2 / 价差≤3倍 / 库存 0–500000 / 标题无行话平台名（命中→`clean_title.py`）/ 主图非 sorry 占位 / **主图无中文（`pic_cn_text` FAIL，2026-11-19 图片语言策略：复用 `img_grade.py` 本地 OCR 分级，优先换干净 offer，救不回走 `aidge_client.py remove` 后重采）**。WARN 不阻断：标题>45字符（VN 翻译风险）、主图含英文/大段文字（C 级，瞄一眼是否促销字）、变体图不在主图集（`unify_pic` 属 C 类高风险修复：会损失变体区分度，代码级默认拦截，须确认影响面后 `repair_erp_item.py --approve` 才执行）。报告落 `erp_data/prepublish_guard_report.json`。
 - **接口（默认，写操作）**：对已通过 prepublish_guard 的货源ID清单直接提交
   `python3 scripts/erp_api_client.py distribute --ids <本次货源ID逗号分隔> --out ./erp_data`。
   命令内置：采集箱按货源ID取 `numIid`（铺货接口必须用 ERP 内部ID）→ 自动预查并默认选**首个有效轻出海商户店**（`shopType=SHOPEE_MERCHANT`，与浏览器弹窗默认一致）→ 构造 `distribItemVos` → 每批4个串行提交 `POST /item/distribute/batchPublish`。返回 `success` **仅表示请求被接受，不证明新任务已创建**；必须查 logs 出现新 `taskId/platformItemId`，再查逐站状态。无新任务且该货源曾发布过时，按 Step 5.5 处理，不重复提交旧身份。
@@ -229,7 +231,7 @@ python3 scripts/llm_title_rewrite.py apply --tasks ./erp_data/rewrite_tasks.json
 - **失败处置策略（按归因级别处置，不要全部进编辑页改；Shopee 校验的是提交的规格/图片/库存数据，改 1688 原品无效，除非重采同步）**：整品失败（规格价差>3倍）→ 直接弃品换单规格offer，不编辑；图片防盗链/404 → 重采刷新即可，不是商品问题；规格结构缺漏（属性为空/层级超2层/映像错乱）→ 编辑采集箱商品规格后保存重提；单站点（层变体名重复）→ 可忽略或补该站点重提；原因为空 → 打开 ERP 发布记录页人工查该货源ID站点级状态再归因，勿盲目重提。判定细则见 selection-rules 第五节处置时机速查。
 - **浏览器兜底**：接口报错/改版时进「Shopee轻出海-发布记录」按货源ID逐条归类，代码见 references/browser-recipes.md 第6节。
 - 审核/上传为异步，现场等待不改变终态；记录初始快照，告知用户稍后刷新复核（**`sitePublishStatusList` 异步回填，提交后等 5–10 分钟再查才是终态**）。
-- 终态回来后用 `published_ledger.py status --ids <offerId> --status 发布成功/发布失败` 更新台账；发布失败的按归因库处理，不在台账里自动删除。
+- 终态回来后用 `published_ledger.py status --ids <offerId> --status 发布成功/发布失败` 更新台账；发布失败的按归因库处理，不在台账里自动删除（SQLite 后端下 FAILED 记录保留但不再占用，可重提；状态转换由 `database/state_machine.py` 校验，非法流转拒绝写入）。
 
 ### Step 6.5 T+7 / T+20 数据回流 + 入池体检（必做，否则无法放大赢家/淘汰僵尸品，2026-11-12 新增；2026-11-19 加入池体检）
 **回流不再是"记得就填"**：排期与到期提醒已脚本化（`scripts/backflow.py`，离线台账，不联网）。
@@ -319,7 +321,13 @@ python3 scripts/backflow.py index-stats        # 入池率分布 + 待换主图�
 - `scripts/prepublish_guard.py`：**distribute 前发布硬闸（2026-11-12 新增）**——逐品拉采集箱详情预检 SKU数/规格名唯一≤20字符/层级≤2/价差≤3/库存0-500000/标题行话/主图防盗链/**主图无中文（pic_cn_text FAIL，账本缺条目时现场下载分级并回写 img_grade_guard.json）**。退出码 1 = 禁止 distribute；报告落 `erp_data/prepublish_guard_report.json`。
 - `scripts/backflow.py`：**T+7/T+20 数据回流台账 + 入池体检（2026-11-12 新增，2026-11-19 加入池，离线）**——`sync/due/mark/judge/stats` 五命令 + `index/index-due/index-stats` 三命令；从 publish_logs.csv 自动排期，到期提醒（退出码1=有逾期），按阈值判 kill/培养/放大/观察；上架 48h 强制入池体检（POOLED/NOT_POOLED/PARTIAL_INDEX 判定+换主图重收录清单），stats 内置官方新卖家激励 KPI 对齐。数据从 Shopee 轻出海后台商品表现看板人工抄录（入池体检表 `erp_data/index_check.csv` 可 `--index-csv` 指定）。
 - `scripts/published_ledger.py`：Step4.5 本地已发台账（check/append/list，纯标准库）。
-- `scripts/repair_erp_item.py`：发布失败商品结构修复（`--mode`：single_tier 规格层精简到1层并同步清 skuPropertyList / price_cap 删极端价格SKU压价差≤3倍 / fix_imgs 删宽高比超限图 / unify_pic 变体三图字段统一主图，会损失变体区分度，默认不自动执行；`--keep-title` 防标题被原样回写）。失败归因处置按 selection-rules 第五节速查。
+- `scripts/repair_erp_item.py`：发布失败商品结构修复（`--mode`：fill_pic 给缺图属性补主图 / fix_imgs 删宽高比越界图 / single_tier 规格层精简到1层并同步清 skuPropertyList / price_cap 删极端价格SKU压价差≤3倍 / unify_pic 变体三图字段统一主图，会损失变体区分度；`--keep-title` 防标题被原样回写）。安全层（2026-11-30 起代码级强制，见 `scripts/repair_safety.py`）：
+  - **全模式支持 `--dry-run`**：只拉详情→算 diff→跑验证，不写任何接口；正式修复前先 dry-run。
+  - **风险分级**：fill_pic=A（低风险，直接可执行）、fix_imgs/title=B（改字段，diff 自动留痕）、single_tier/price_cap/unify_pic=C（删SKU/改层级/抹变体映射）——**C 类默认拦截，必须显式 `--approve`**；编排链 run_batch `--yes` / recollect_republish `--execute` 已代传（视为用户批次级授权）。
+  - **修复前自动快照**：原始 DTO 落 `erp_data/repair_snapshots/`（剔除认证字段，不覆盖历史），并写 `repair_diff_*.json`；回滚=用快照 original_dto 走 update_erp_item 整包回写。
+  - **修复后强制验证**：提交后回读 `validate_repair`（SKU数/映射/价格/图集独立业务校验，API success ≠ 修复成功），验证不过=非零退出且禁止进入发布。
+  - **退出码**：0 成功 / 1 验证或写失败 / 2 高风险拦截（需 --approve）/ 3 详情拉取失败。写超时不重放，回读判定生效状态后人工决定。
+  - 支持 `--task-id <台账任务>` 关联 JSONL 链路日志（编排链自动透传，见 run_batch）。失败归因处置按 selection-rules 第五节速查。
 - `scripts/recollect_republish.py`：删除旧采集箱身份后的通用重采重发流水线；默认只读预检，`--execute` 才写入，逐品 guard 报告和 run 目录不覆盖。
 - `scripts/verify_publish.py`：按新任务时间窗/platformItemId 逐站验收，区分全站成功、部分成功、待回填与 NO_TASK，输出独立 acceptance 报告。
 - `scripts/browser_off_shelf.py`：Browser Use 下架助手，精确搜索、行内ID校验、真实菜单点击、复查与进度续跑。

@@ -222,50 +222,45 @@ def _now_str():
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _post(path, body, args, _retried=False, retries=3, _rate_retry=0):
-    global _last_ts
-    now = time.time()
-    if now - _last_ts < MIN_INTERVAL:
-        time.sleep(MIN_INTERVAL - (now - _last_ts))
-    _last_ts = time.time()
-    tok = _load_token_raw(args)
-    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(BASE + path, data=data, method="POST")
-    for k, v in HEADERS.items():
-        req.add_header(k, v)
-    req.add_header("qnquerystring", tok)
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", errors="replace")
-    except Exception as e:
-        sys.exit(f"[erp] 网络错误 {path}: {e}")
-    try:
-        j = json.loads(raw)
-    except Exception:
-        sys.exit(f"[erp] 响应非JSON {path}: {raw[:200]}")
-    if not j.get("success"):
-        code = j.get("errorCode")
-        msg = j.get("errorMessage", "")
-        if code == 703 or "token" in msg.lower():
-            if not _retried:
-                fresh = refresh_from_browser()
-                if fresh:
-                    _save_token(fresh)
-                    print("[erp][token] 已从浏览器刷新，重试请求")
-                    return _post(path, body, args, True, retries, _rate_retry)
-            print(_REFRESH_GUIDE)
-            sys.exit(2)
-        if code == 707 or "频繁" in str(msg) or "操作过于" in str(msg):
-            if _rate_retry < retries:
-                wait = 4 * (_rate_retry + 1)
-                print(f"[erp][限流] 707，{wait}s 后重试（{_rate_retry + 1}/{retries}）")
-                time.sleep(wait)
-                return _post(path, body, args, _retried, retries, _rate_retry + 1)
-            sys.exit(f"[erp] 触发限流(707)：{msg}。请等待后再试，或调大 MIN_INTERVAL")
-        sys.exit(f"[erp] 接口错误 {path}: code={code} msg={msg}")
-    return j.get("data") or {}
+# T3（2026-11-30）：写接口判定（与 erp_client.make_erp_post 的 WRITE_HINTS 同口径）
+_WRITE_HINTS = ("batchPluginCollectItem", "batchPublish", "updateErpItemByNumIid",
+                "itemBatchUpDownShelf", "delete", "add", "save")
+
+
+def _is_write(path):
+    return any(h in path for h in _WRITE_HINTS)
+
+
+def _post(path, body, args, recovery_ok=False):
+    """T3：委托统一 ERPClient —— 读写分离重试/结构化错误/脱敏/token 收口（docs/ERROR_HANDLING.md）。
+
+    原返回契约不变：成功返回 data dict；三参调用点（含 recollect_republish/verify_publish）零改动。
+    失败语义：
+      - AUTH_EXPIRED/AUTH_FAILED（703/鉴权拒绝）→ 打印刷新指引，sys.exit(2)（唯一保留 exit 的类别）；
+      - 写请求超时/707：绝不重放。默认打印「先对账勿重跑」并 exit(4)；
+        recovery_ok=True 时返回 {"_recovery_required": True, ...}，由 cmd_collect/
+        cmd_distribute 显式处置（台账落 RECOVERY_PENDING + 非零退出）；
+      - 其余失败 → 结构化错误消息 exit(4)。
+    """
+    from erp_client import get_default_client, sanitize
+    c = get_default_client(min_interval=MIN_INTERVAL)
+    write = _is_write(path)
+    r = c.request(path, body, read_only=not write)
+    if r.success:
+        return r.data or {}
+    if r.error_type in ("AUTH_EXPIRED", "AUTH_FAILED"):
+        print(_REFRESH_GUIDE)
+        sys.exit(2)
+    if write and r.recovery_required:
+        hint = (f"[erp][写恢复] {path} 请求发出后状态未知（{r.error_type}），服务端可能已接受——"
+                "不要直接重跑！先查 logs/items 对账确认实际状态（docs/ERROR_HANDLING.md）")
+        if recovery_ok:
+            print(hint)
+            return {"_recovery_required": True, "_error_type": r.error_type,
+                    "_error_message": sanitize(r.error_message, 200)}
+        sys.exit(hint)
+    sys.exit(f"[erp] 接口错误 {path}: type={r.error_type} code={r.error_code} "
+             f"msg={sanitize(r.error_message, 200)}")
 
 
 def _write_out(args, name, rows, default_dir="erp_data"):
@@ -386,7 +381,21 @@ def cmd_distribute(args):
     for x in range(0, total, 4):
         chunk = vos[x:x + 4]
         body = {"distribItemVos": chunk, "distributionTotalNum": total}
-        d2 = _post("/item/distribute/batchPublish", body, args)
+        d2 = _post("/item/distribute/batchPublish", body, args, recovery_ok=True)
+        if d2.get("_recovery_required"):
+            # T3：写状态未知——本批任务落 RECOVERY_PENDING（占用拦截生效，防盲目重提），
+            # 先查 logs 对账是否已建新 taskId，禁止直接重跑 distribute
+            for i in ids[x:x + 4]:
+                tid = task_ids.get(i)
+                if tid and store:
+                    try:
+                        store.transition(tid, "RECOVERY_PENDING",
+                                         reason=f"batchPublish {d2.get('_error_type')}，待对账")
+                    except Exception as e:
+                        print(f"[erp][警告] RECOVERY_PENDING 落账失败 {i}: {e}", file=sys.stderr)
+            print("[erp][distribute写恢复] 先跑 logs --ids 对账（有新 taskId 即已受理，勿重跑）；"
+                  "确认未受理后由人工 --force 重开（docs/ERROR_HANDLING.md）")
+            sys.exit(4)
         batch_rows.append({"批次": x // 4 + 1, "提交数": len(chunk), "请求接受": d2.get("success", True)})
         if store:
             for i in ids[x:x + 4]:
@@ -784,7 +793,13 @@ def cmd_collect(args):
     total_success = total_fail = total_skip = 0
     for i in range(0, len(ids), 500):
         chunk = ids[i:i + 500]
-        d = _post("/item/center/batchPluginCollectItem", {"itemIdList": chunk}, args)
+        d = _post("/item/center/batchPluginCollectItem", {"itemIdList": chunk}, args,
+                  recovery_ok=True)
+        if d.get("_recovery_required"):
+            # T3：写超时/707 不自动重放——collect 幂等（已在箱算成功），对账后缺再补采
+            print(f"[erp][collect写恢复] 本批 {len(chunk)} 个状态未知：先跑 items 对账采集箱，"
+                  "已出现的货源ID视为成功，仅对缺失ID人工补采（docs/ERROR_HANDLING.md）")
+            sys.exit(4)
         total_success += d.get("collectSuccessNum", 0)
         total_fail += d.get("collectFailNum", 0)
         total_skip += d.get("collectSkipNum", 0)

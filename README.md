@@ -106,13 +106,13 @@ shopee-dropship-erp-skill/
 - **统一 ERP Client**：所有脚本共享 erp_auth（Token）+ erp_client（HTTP/重试/错误分类/脱敏）。**写请求超时/限流一律不自动重放**，返回 recovery_required，由「先查发布记录再决定」的恢复协议处置（docs/ERROR_HANDLING.md）。
 - **自动修复安全**：修复前快照 → 风险 A/B/C 分级（C 类默认拦截，须 `--approve`）→ `--dry-run` 只算 diff 不写 → 修复后独立业务验证（SKU 完整性/价格映射/图集/库存范围），**API success ≠ 修复成功**（docs/CODE_AUDIT.md 第 5 节为分级依据）。
 - **SQLite 台账 + 状态机**：事务 + `UNIQUE(offer_id, shop_id, site_id)` 防并发重复提交；11 状态转换校验（PUBLISHED 必须有站点级验收证据）；旧 CSV 首次运行自动迁移（带备份、防重复导入；`PUBLISHED_LEDGER_CSV=1` 应急回滚；`distribute` 内置非失败任务拦截，`--force` 人工放行）。
-- **链路追踪**：`database/task_store.py events --task-id T` + `scripts/task_logger.py tail --task-id T` 还原任一商品完整执行链（JSONL 逐行脱敏落盘）。
+- **链路追踪**：`database/task_store.py events --task-id T` + `scripts/task_logger.py tail --task-id T` 还原任一商品完整执行链（JSONL 逐行脱敏落盘）。**编排层 task_id 已贯通**：`run_batch`/`recollect_republish` 在 distribute 建单后反查台账、透传 `--task-id` 给 repair 并续写 batch_submitted/verified/ledger_updated，双链路（台账 events + JSONL）可还原 created→transition→repair→verified。
 - **Failure Recovery Agent 接口**：schemas 三件 + recovery_guard 执行闸门已就绪——AI 只能输出 schema 约束的修复计划，执行由确定性脚本完成，confidence≠授权（docs/RECOVERY_DESIGN.md）。**Agent 本体未实现**，属下一阶段。
 
 ## 已实现 / 未实现（工程能力口径，2026-11-30）
 
-**已实现**：统一 Token/Client、写不重放+恢复协议、修复分级/dry-run/快照/验证、SQLite 台账/状态机/CSV 迁移、JSONL 链路日志、94 项 Mock 测试、Recovery Agent 数据契约与执行闸门。
-**未实现（规划中，勿当已交付引用）**：Failure Recovery Agent 本体（RAG 诊断/评估集）、真实环境超时演练、SQLite 台账对 collect/logs 的全量回填（当前 distribute/ledger/repair 已接）、erp_api_client 主客户端全量切换到 ERPClient（token/恢复已接，内部 _post 风格保留）。
+**已实现**：统一 Token/Client、写不重放+恢复协议、修复分级/dry-run/快照/验证、SQLite 台账/状态机/CSV 迁移、JSONL 链路日志+编排层 task_id 贯通、**erp_api_client._post 已委托 ERPClient**（写超时/707 落 RECOVERY_PENDING、exit 4、零重放；token/items/collect/distribute Mock 冒烟覆盖）、103 项 Mock 测试、Recovery Agent 数据契约与执行闸门。
+**未实现（规划中，勿当已交付引用）**：Failure Recovery Agent 本体（RAG 诊断/评估集）、真实环境超时演练（不可主动制造）、SQLite 台账对 collect/logs 的全量回填（当前 distribute/ledger/repair 已接）、collect/distribute/logs 三命令的 ERPClient 冒烟之外的逐路径回归。
 
 ## 已知局限（正式放量前优化）
 
