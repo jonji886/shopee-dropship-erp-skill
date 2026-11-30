@@ -65,32 +65,60 @@ shopee-dropship-erp-skill/
 ├── SKILL.md                          # 主流程、接口化架构、自动化边界、状态口径
 ├── scripts/
 │   ├── aibuy_rank_client.py          # Step1/2 遨虾只读 mtop 客户端（纯标准库）
-│   ├── erp_api_client.py             # Step3-6 ERP 接口客户端：token/items/logs/shops/collect/distribute（含 --advice 归因）
-│   ├── clean_title.py                # Step4.6 标题清洗：剔除平台名+跨境行话前缀（clean/clean-all，支持 --dry-run）
-│   ├── repair_erp_item.py            # 发布失败商品结构修复（single_tier/price_cap/fix_imgs/unify_pic）
-│   ├── update_erp_item.py            # 采集箱商品编辑（query/update/batch 改标题，内置限速+回读验证）
-│   ├── published_ledger.py           # Step4.5 本地已发台账（check/append/list）
-│   └── linkfox_demand.py           # 模式B·LinkFox 真实需求选品处理（linkfox_*.json → lf_candidates 喂 Step2）
+│   ├── erp_auth.py                   # ★Token 统一治理（env→secrets→legacy、JWT exp gate、脱敏指引）
+│   ├── erp_client.py                 # ★ERPClient：读写分离重试/结构化错误/限速/日志脱敏
+│   ├── erp_http.py                   # 旧统一请求层（make_post 兼容保留）
+│   ├── erp_api_client.py             # Step3-6 ERP 主客户端：token/items/logs/shops/collect/distribute（含 --advice 归因）
+│   ├── clean_title.py                # Step4.6 标题清洗（clean/clean-all，支持 --dry-run）
+│   ├── repair_safety.py              # ★修复安全层：风险分级/纯函数plan/快照/diff/修复后验证
+│   ├── repair_erp_item.py            # 结构修复（5 mode）：--dry-run、C类默认拦截需--approve、快照+验证
+│   ├── update_erp_item.py            # 采集箱编辑（query/update/batch）：--dry-run、写超时对账恢复
+│   ├── recovery_guard.py             # ★AI 修复计划执行闸门（白名单/风险真值/审批位）
+│   ├── task_logger.py                # ★JSONL 任务链路日志（task_id 还原、敏感打码）
+│   ├── published_ledger.py           # Step4.5 本地已发台账（CLI 不变，后端 SQLite，CSV 自动迁移）
+│   └── linkfox_demand.py             # 模式B·LinkFox 真实需求选品处理
+├── database/
+│   ├── state_machine.py              # ★11 状态任务状态机（PUBLISHED/RECOVERED 强制证据）
+│   └── task_store.py                 # ★SQLite 台账：listing_tasks/repair_records/task_events
+├── schemas/                          # ★Failure Recovery Agent 数据契约（failure/recovery/task）
+├── tests/                            # ★Mock 测试体系 94 项（unit/integration/fixtures，零真实写）
+├── docs/                             # ★CODE_AUDIT / ARCHITECTURE / ERROR_HANDLING / RECOVERY_DESIGN / SECURITY / TESTING
 └── references/
-    ├── api-candidates.md             # 遨虾接口族、命令、字段口径、限制与回退方式（含站点类目树独立要点）
-    ├── erp-api.md                    # ERP 接口契约（含 batchPublish/归因/标题清洗）、token 维护、已知坑
-    ├── selection-rules.md            # 红线、AI 过滤项、Step1 打分、Step2 自动匹配、四附拦截自检、失败归因库、站点策略映射
-    ├── browser-recipes.md            # bu 片段（第1/2节遨虾兜底，第3-7节 ERP 兜底）
-    └── linkfox-demand-selection.md   # 模式B·LinkFox 真实需求选品（默认）调用契约/预算治理/打分/Step2衔接
+    ├── api-candidates.md             # 遨虾接口族、命令、字段口径、限制与回退方式
+    ├── erp-api.md                    # ERP 接口契约、token 维护、已知坑
+    ├── selection-rules.md            # 红线、打分、匹配、拦截自检、失败归因库、站点策略
+    ├── browser-recipes.md            # bu 片段（接口失效兜底）
+    └── linkfox-demand-selection.md   # 模式B 调用契约/预算治理/打分
+（★ = 2026-11-30 企业级改造新增）
 ```
 
 ## 运行要求
 
-- Python 3（纯标准库，无需 pip 安装）。
-- ERP 接口认证：token 优先环境变量 `ERP_QNQUERYSTRING` 或 `~/.workbuddy/secrets/erp_qnquerystring`（权限600）；不要把 token 写进 Skill 目录。失效（703）按 erp-api.md 刷新。
-- 受控浏览器环境（`mac_computer_use_tool` + `plane="bu"` + `aha_browser_use`）仅在接口失效兜底时使用。
+- Python 3 标准库即可运行；跑测试需 `pytest`（`python3 -m pip install pytest`）。
+- **Mock 测试**（无需 token/网络）：`python3 -m pytest -q --basetemp=.pytest_tmp/t`，预期 94 passed。
+- ERP 接口认证：token 统一优先级 `ERP_QNQUERYSTRING`/`ERP_TOKEN` 环境变量 → `~/.workbuddy/secrets/erp_qnquerystring`（0600）→ 旧 `scripts/erp_token.txt`（自动迁移）。不要把 token 写进 Skill 目录。失效（703）按 erp-api.md 刷新；`python3 scripts/erp_api_client.py token check` 查状态。
+- 受控浏览器环境仅在接口失效兜底时使用。
 - 已登录快递助手 ERP（登录由用户接管，本 Skill 不含、不请求任何账号凭据）。
-- ERP 内已配置结算价模板（默认 `来源价×130% + 5.00 − 0.00`）。
+- ERP 内已配置结算价模板（校准口径 `来源价×150% + 3.00`，见 selection-rules.md）。
+
+## 企业级工程机制（2026-11-30）
+
+- **统一 ERP Client**：所有脚本共享 erp_auth（Token）+ erp_client（HTTP/重试/错误分类/脱敏）。**写请求超时/限流一律不自动重放**，返回 recovery_required，由「先查发布记录再决定」的恢复协议处置（docs/ERROR_HANDLING.md）。
+- **自动修复安全**：修复前快照 → 风险 A/B/C 分级（C 类默认拦截，须 `--approve`）→ `--dry-run` 只算 diff 不写 → 修复后独立业务验证（SKU 完整性/价格映射/图集/库存范围），**API success ≠ 修复成功**（docs/CODE_AUDIT.md 第 5 节为分级依据）。
+- **SQLite 台账 + 状态机**：事务 + `UNIQUE(offer_id, shop_id, site_id)` 防并发重复提交；11 状态转换校验（PUBLISHED 必须有站点级验收证据）；旧 CSV 首次运行自动迁移（带备份、防重复导入；`PUBLISHED_LEDGER_CSV=1` 应急回滚；`distribute` 内置非失败任务拦截，`--force` 人工放行）。
+- **链路追踪**：`database/task_store.py events --task-id T` + `scripts/task_logger.py tail --task-id T` 还原任一商品完整执行链（JSONL 逐行脱敏落盘）。
+- **Failure Recovery Agent 接口**：schemas 三件 + recovery_guard 执行闸门已就绪——AI 只能输出 schema 约束的修复计划，执行由确定性脚本完成，confidence≠授权（docs/RECOVERY_DESIGN.md）。**Agent 本体未实现**，属下一阶段。
+
+## 已实现 / 未实现（工程能力口径，2026-11-30）
+
+**已实现**：统一 Token/Client、写不重放+恢复协议、修复分级/dry-run/快照/验证、SQLite 台账/状态机/CSV 迁移、JSONL 链路日志、94 项 Mock 测试、Recovery Agent 数据契约与执行闸门。
+**未实现（规划中，勿当已交付引用）**：Failure Recovery Agent 本体（RAG 诊断/评估集）、真实环境超时演练、SQLite 台账对 collect/logs 的全量回填（当前 distribute/ledger/repair 已接）、erp_api_client 主客户端全量切换到 ERPClient（token/恢复已接，内部 _post 风格保留）。
 
 ## 已知局限（正式放量前优化）
 
-- 固定 +5 元不随重量变化，重货会亏；高价品 30% 比例偏重。建议按重量分档、设保本地板，并用真实结算账单回填校准。
-- 接口为未公开内部 mtop/HTTP、无 SLA，前端改版会断；报错即回退浏览器兜底，不要反复硬刷。
-- ERP 接口低频约定：客户端内置 ≥1s 间隔，实测并发/快速连续请求会触发限流（707）。
-- 铺货目标必须是轻出海商户店（`shopType=SHOPEE_MERCHANT`）；普通站点授权店不参与轻出海铺货，提交会失败。
-- 选择器为实测值，页面改版会失效；兜底时按 SKILL.md 指引改用文本 `find` 重新定位。
+- 固定结算价模板不随重量变化，重货会亏；建议按重量分档并用真实结算账单回填校准。
+- **ERP 集成性质**：调用的是快递助手跨境版**未公开内部 Web 接口**（登录态 JWT 重放），非官方开放 API、无 SLA，前端改版会断；报错即回退浏览器兜底，不要反复硬刷（docs/SECURITY.md 合规声明）。
+- ERP 接口低频约定：客户端内置 ≥1s 令牌桶间隔，实测快速连续请求触发限流（707）。
+- 铺货目标必须是轻出海商户店（`shopType=SHOPEE_MERCHANT`）；普通站点授权店不参与轻出海铺货。
+- 选择器为实测值，页面改版会失效；兜底按 SKILL.md 用文本 `find` 重新定位。
+- 台账站点级细分：distribute 为整品提交（site 空串），站点状态在 verify 回填，非一站一行。
