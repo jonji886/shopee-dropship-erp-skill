@@ -111,7 +111,7 @@ shopee-dropship-erp-skill/
 
 ## 已实现 / 未实现（工程能力口径，2026-11-30）
 
-**已实现**：统一 Token/Client、写不重放+恢复协议、修复分级/dry-run/快照/验证、SQLite 台账/状态机/CSV 迁移、JSONL 链路日志+编排层 task_id 贯通、**erp_api_client._post 已委托 ERPClient**（写超时/707 落 RECOVERY_PENDING、exit 4、零重放；token/items/collect/distribute Mock 冒烟覆盖）、103 项 Mock 测试、Recovery Agent 数据契约与执行闸门。
+**已实现**：统一 Token/Client、写不重放+恢复协议、修复分级/dry-run/快照/验证、SQLite 台账/状态机/CSV 迁移、JSONL 链路日志+编排层 task_id 贯通、**erp_api_client._post 已委托 ERPClient**（写超时/707 落 RECOVERY_PENDING、exit 4、零重放；token/items/collect/distribute Mock 冒烟覆盖）、104 项 Mock 测试、真实环境 E2E 6/6 全站成功（task_id 双链路可还原）、Recovery Agent 数据契约与执行闸门。
 **未实现（规划中，勿当已交付引用）**：Failure Recovery Agent 本体（RAG 诊断/评估集）、真实环境超时演练（不可主动制造）、SQLite 台账对 collect/logs 的全量回填（当前 distribute/ledger/repair 已接）、collect/distribute/logs 三命令的 ERPClient 冒烟之外的逐路径回归。
 
 ## 已知局限（正式放量前优化）

@@ -115,6 +115,10 @@ def cmd_append(args):
                           _TO_STATE.get(args.status, "SUBMITTED"))
     appended = []
     for oid in new_ids:
+        # offer 级唯一（对齐旧 CSV「existing 即跳过」语义）：distribute 已按 sellerId 建单，
+        # 若再按店名建一条会产生重复任务、虚增 stats（2026-11-30 E2E 实测发现）。
+        if store.find_by_offer(oid):
+            continue
         r = store.create_task(oid, shop_id=args.shop or "", site_id=args.site or "",
                               title=args.title or "")
         if not r.get("existing"):

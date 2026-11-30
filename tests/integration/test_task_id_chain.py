@@ -100,3 +100,26 @@ def test_recollect_lookup_and_log(tmp_path, monkeypatch):
     from task_logger import tail
     rows = tail("task_fake", out_dir=logs_dir)
     assert rows and rows[0]["event"] == "republish_submitted"
+
+
+def test_ledger_append_offer_level_dedup(tmp_path, monkeypatch, capsys):
+    """E2E 实测发现的重复建单回归锁：distribute 已按 sellerId 建任务后，
+    published_ledger append（店名口径）必须按 offer 级跳过，不得再建第二条（旧 CSV 语义）。"""
+    from types import SimpleNamespace
+    import published_ledger as PL
+    store = TaskStore(str(tmp_path / "dup.sqlite"))
+    monkeypatch.setattr(PL, "_store", lambda: store)
+    monkeypatch.delenv("PUBLISHED_LEDGER_CSV", raising=False)
+
+    a = lambda ids, shop: SimpleNamespace(ids=ids, shop=shop, site="", title="t",
+                                          rank_id="", status="已提交", ledger="")
+    store.create_task("O5", shop_id="179168699243081")   # distribute 建的单（sellerId 口径）
+    PL.cmd_append(a("O5", "jingshan轻出海商户店"))        # 编排链尾部 append（店名口径）
+    out = capsys.readouterr().out
+    assert "APPENDED=" in out and "APPENDED=O5" not in out
+    assert len(store.find_by_offer("O5")) == 1            # 不再虚增 stats
+    PL.cmd_append(a("O6", "jingshan轻出海商户店"))        # 新品正常入账
+    assert "APPENDED=O6" in capsys.readouterr().out
+    t6 = store.find_by_offer("O6")[-1]
+    assert t6["status"] == "SUBMITTED" and len(store.find_by_offer("O6")) == 1
+    store.close()

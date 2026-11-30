@@ -1,6 +1,6 @@
 # REFACTOR_SUMMARY — Shopee Dropship ERP Skill 企业级改造总结（2026-11-30）
 
-> 取代 `docs/HANDOFF.md`（其 T1-T3 已完成，见下）。原始任务书 Phase 0-5 + 验收标准的最终交付汇总。
+> 取代 `docs/HANDOFF.md`（其 T1-T4 已完成，见下；T5 即本文档；T6 可选项遗留）。原始任务书 Phase 0-5 + 验收标准的最终交付汇总。
 
 ## 1. 文件清单
 
@@ -29,14 +29,18 @@
 
 ## 2. 测试报告
 
-- `python3 -m pytest -q --basetemp=.pytest_tmp/t` → **103 passed**（基线 94 + T2 3 + T3 6），无 skip 无 fail。
+- `python3 -m pytest -q --basetemp=.pytest_tmp/t` → **104 passed**（基线 94 + T2 3 + T3 6 + append 去重回归锁 1），无 skip 无 fail。
 - 测试锁定红线不回归：写请求永不自动重放、C 类默认拦截（单测锁 RISK_LEVELS/ALLOWED_FIELDS 集合）、日志/快照不落 token/JWT（新增断言 `"eyJ" not in raw`）。
 
-## 3. 真实环境只读回归（本轮实测）
+## 3. 真实环境端到端（2026-11-30 用户在场授权，T4 完成）
 
-- `erp_api_client.py token check`：token expiring（剩余约 9h），`shops total=22` ✓ —— 该调用即走 T3 新委托链，真实端点冒烟通过。
-- `git diff` 后全量 Mock 套 + `py_compile` 通过；未执行任何店铺写操作（collect/distribute/update 零调用）。
-- 真实写链路端到端（3-5 品 `--yes`）仍待用户在场执行（docs/TESTING.md「尚未覆盖」四项不变）。
+- **只读回归**：token check ✓（剩余约 9h）、shops 22 店走 T3 新委托链 ✓。
+- **写链 E2E 两批（run_batch --yes）**：
+  - `e2e_t4_20261130`：闸门全过 → distribute 1 品（其余被选品闸门收窄，非链路问题）→ **ALL_SITES_SUCCESS 7/7**，全程 2分09秒。
+  - `e2e_t4b_20261130`（扩关键词池补 5 品）：合规池 35 → 非D级 24 → 取 5 → distribute 5 → **5/5 ALL_SITES_SUCCESS 7/7**（验收轮询 7 次 122.9s），全程 4分50秒。
+  - **成功率不退化确认**：写操作 6/6 提交成功、终态验收 6/6 全站成功；`task_id 贯通 5/5`——台账 created→SUBMITTING→SUBMITTED 与 JSONL batch_submitted→verified→ledger_updated 双链路真实环境逐品可还原（T2 验收标准达成）。
+- **E2E 发现并修复 1 个真实缺陷**：`published_ledger.py` SQLite 分支 append 按 (offer,shop,site) 判重，而 distribute 以 sellerId、append 以店名为 shop → 同品重复建任务、stats 虚增（实测 +12 vs 真实 +6）。修复为 **offer 级判重（对齐旧 CSV existing 即跳过语义）** + 回归锁测试 `test_ledger_append_offer_level_dedup`；存量 6 条重复行已清理（DB 先备份 `shopee_listing.sqlite.bak-20261130-dedup`，清理后 SUBMITTED 72=66+6 ✓）。
+- 尚未覆盖（维持）：distribute 写超时真实演练（不可主动制造）、erp_token_grab 本机 Chrome 刷新链、`_img_ratio` 对真实 cbu01 CDN 探测。
 
 ## 4. R1-R10 处置对照
 
