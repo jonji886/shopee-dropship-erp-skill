@@ -217,6 +217,11 @@ def ensure_token(args):
     sys.exit(2)
 
 
+def _now_str():
+    import datetime
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _post(path, body, args, _retried=False, retries=3, _rate_retry=0):
     global _last_ts
     now = time.time()
@@ -333,6 +338,45 @@ def cmd_distribute(args):
         target = merchants[0]
     print(f"[erp] 目标店铺: {target['sellerNick']} (sellerId={target['sellerId']}, 轻出海商户店)")
     # 3) 分批提交（每批4个，与前端一致）
+    # 2026-11-30 Phase 3/5：SQLite 台账留痕 + 重复提交拦截（task_store 故障不阻塞主链路）
+    store = None
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "database"))
+        from task_store import TaskStore
+        store = TaskStore()
+    except Exception as e:
+        print(f"[erp][警告] 任务台账不可用（不影响提交）：{e}", file=sys.stderr)
+    force = getattr(args, "force", False)
+    task_ids, blocked = {}, []
+    if store:
+        for i in ids:
+            try:
+                r = store.create_task(i, shop_id=str(target["sellerId"]), site_id="",
+                                      item_id=str(num_map[i]))
+                tid = r["task_id"]
+                if r.get("existing"):
+                    cur = store.get_task(tid)
+                    if cur["status"] != "FAILED" and not force:
+                        blocked.append((i, tid, cur["status"]))
+                        continue
+                    store.bump_retry(tid)  # FAILED 重提 / --force：原地重开并留痕
+                    store.log_event(tid, "reopened_for_resubmit",
+                                    {"from": cur["status"], "force": bool(force)})
+                    with store.conn:  # 终态回跳仅限人工重提通道（FAILED→SUBMITTING）
+                        store.conn.execute(
+                            "UPDATE listing_tasks SET status='SUBMITTING', updated_at=? "
+                            "WHERE task_id=?", (_now_str(), tid))
+                else:
+                    store.transition(tid, "SUBMITTING", reason="distribute 提交前建单")
+                task_ids[i] = tid
+            except Exception as e:
+                print(f"[erp][警告] 台账记录失败 {i}: {e}", file=sys.stderr)
+        if blocked:
+            for i, tid, stt in blocked:
+                print(f"[erp][台账拦截] 货源 {i} 已有任务 {tid} 状态={stt}，跳过提交（确认重发加 --force）")
+            ids = [i for i in ids if i not in {b[0] for b in blocked}]
+            if not ids:
+                sys.exit("[erp] 全部货源被台账拦截（已有非失败任务）。确认重发加 --force")
     vos = [{"itemId": str(num_map[i]), "sourcePlatform": "kdzs_erp", "targetPlatform": "shopees",
             "sourceSellerId": "", "targetSellerId": str(target["sellerId"]),
             "targetSellerNick": target["sellerNick"], "categoryIds": [], "categoryNames": []}
@@ -344,9 +388,19 @@ def cmd_distribute(args):
         body = {"distribItemVos": chunk, "distributionTotalNum": total}
         d2 = _post("/item/distribute/batchPublish", body, args)
         batch_rows.append({"批次": x // 4 + 1, "提交数": len(chunk), "请求接受": d2.get("success", True)})
+        if store:
+            for i in ids[x:x + 4]:
+                tid = task_ids.get(i)
+                if tid:
+                    try:
+                        store.transition(tid, "SUBMITTED", reason="batchPublish 请求已接受")
+                    except Exception as e:
+                        print(f"[erp][警告] 台账状态更新失败 {i}: {e}", file=sys.stderr)
     csv_path, json_path = _write_out(args, "distribute_result", batch_rows)
     print(f"[erp] 铺货请求已接受: {total} 个商品 → {target['sellerNick']}（不等于已创建新任务）")
     print(f"  明细: CSV {csv_path} / JSON {json_path}")
+    if task_ids:
+        print(f"  台账: 已建/更新任务 {len(task_ids)} 条（~/.workbuddy/secrets/shopee_listing.sqlite，database/task_store.py events --task-id T 可追溯）")
     print(f"  [提示] 先查 logs 是否出现新 taskId/platformItemId，再用 verify_publish 做逐站验收")
 
 
@@ -904,6 +958,8 @@ def main():
     pd.add_argument("--ids", default="", help="货源ID（platNumIid）清单，逗号分隔")
     pd.add_argument("--shop", default="", help="目标店铺 sellerId（默认取首个有效授权店铺）")
     pd.add_argument("--out", default="")
+    pd.add_argument("--force", action="store_true",
+                    help="跳过 SQLite 台账的重复提交拦截（默认：已有非失败任务的货源自动跳过）")
 
     pst = sub.add_parser("sites", help="逐站点发布状态监控（轻出海真监控：提取 sitePublishStatusList）")
     pst.add_argument("--months", type=int, default=1, help="按月循环拉取 N 个月历史（接口单窗限31天）")
