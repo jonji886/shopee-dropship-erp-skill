@@ -1,0 +1,83 @@
+{
+ "generated_at": "2026-11-30 17:16:16",
+ "wait_meta": {
+  "enabled": true,
+  "polls": 7,
+  "elapsed_seconds": 122.9,
+  "first_terminal_seconds": {
+   "1006256288318": 102.6,
+   "987589980242": 102.6,
+   "1046084633874": 102.6,
+   "1008174189865": 102.6,
+   "977353545948": 122.9
+  },
+  "timed_out": false
+ },
+ "items": [
+  {
+   "source_id": "1006256288318",
+   "expected_platform_item_id": "",
+   "top_status": "success",
+   "task_id": "414904",
+   "platform_item_id": "60287490",
+   "title": "热销裸粉酒红法式星星波点穿戴甲少女心显白美甲贴片网红百搭高颜值成品盒装",
+   "site_success": 7,
+   "site_total": 7,
+   "failed_sites": [],
+   "pending_sites": [],
+   "acceptance": "ALL_SITES_SUCCESS"
+  },
+  {
+   "source_id": "977353545948",
+   "expected_platform_item_id": "",
+   "top_status": "success",
+   "task_id": "414905",
+   "platform_item_id": "60287498",
+   "title": "法式纯欲风穿戴甲新款日常百搭渐变显白手工制作美甲可重复使用拆卸便捷甲片",
+   "site_success": 7,
+   "site_total": 7,
+   "failed_sites": [],
+   "pending_sites": [],
+   "acceptance": "ALL_SITES_SUCCESS"
+  },
+  {
+   "source_id": "987589980242",
+   "expected_platform_item_id": "",
+   "top_status": "success",
+   "task_id": "414906",
+   "platform_item_id": "60287493",
+   "title": "可拆卸穿戴甲短款方形深蓝色立体花朵穿戴假指甲24片精致显白日常百搭美甲片",
+   "site_success": 7,
+   "site_total": 7,
+   "failed_sites": [],
+   "pending_sites": [],
+   "acceptance": "ALL_SITES_SUCCESS"
+  },
+  {
+   "source_id": "1046084633874",
+   "expected_platform_item_id": "",
+   "top_status": "success",
+   "task_id": "414907",
+   "platform_item_id": "60287491",
+   "title": "欧美风立体猫眼法式闪耀堆钻花朵珍珠时尚百搭可拆卸30片穿戴美甲",
+   "site_success": 7,
+   "site_total": 7,
+   "failed_sites": [],
+   "pending_sites": [],
+   "acceptance": "ALL_SITES_SUCCESS"
+  },
+  {
+   "source_id": "1008174189865",
+   "expected_platform_item_id": "",
+   "top_status": "success",
+   "task_id": "414908",
+   "platform_item_id": "60287495",
+   "title": "欧美风气质显白立体猫眼酒红爱心腮红鎏银蝴蝶结可拆卸美甲片30片",
+   "site_success": 7,
+   "site_total": 7,
+   "failed_sites": [],
+   "pending_sites": [],
+   "acceptance": "ALL_SITES_SUCCESS"
+  }
+ ]
+}

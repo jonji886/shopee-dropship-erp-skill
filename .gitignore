@@ -15,3 +15,13 @@ logs/
 *.jsonl
 docs/run_reports/
 .pytest_tmp/
+
+# 指标工具：进行中的计时节（临时态，不落库）
+benchmarks/.timing_open.json
+
+# 运行期数据目录（含选品快照/修图产物/本地 agent 状态），不入库
+.demand_data/
+demand_data/
+aidge_data/
+.workbuddy/
+.pytest_cache/

@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "scope": "仅覆盖「货源已在公共采集箱 → 提交铺货到轻出海 → 逐站核对状态」这一段人工操作。不含选品、链接采集、翻译、修图、类目匹配——那些在厂商口径里占了大部分时间，因此本模型结果不得与「30-60 分钟/款」类口径直接相减。",
+  "constants": {
+    "K": 0.28,
+    "P": 1.1,
+    "B": 0.2,
+    "H": 0.4,
+    "M": 1.35,
+    "source": "Card, Moran & Newell (1980) CACM 23(7) Keystroke-Level Model；交叉核对 Univ. of Auckland CS345 课件、IIT KGP HCI 课件、Wikipedia KLM 条目（三处系数一致：K 0.28 / P 1.10 / H 0.40 / M 1.35 / B-click 0.20）",
+    "note": "K 取 0.28s = 40wpm 平均打字者；P 取 1.10s 平均移动；B 取 click 0.20s（含按下+抬起）；R 为系统响应，必须实测或显式假设，不能靠感觉"
+  },
+  "rmse": 0.21,
+  "rmse_source": "KLM 预测的均方根误差约 21%，实测通常落在预测的 ±20~30% 内（Wikipedia KLM 条目 + UX Brighton 方法条目归纳）",
+  "methods": [
+    {
+      "id": "search_each",
+      "name": "逐个搜索定位（保守法，采集箱商品多时只能这样）",
+      "batch_size": 1,
+      "per_batch": [
+        {"name": "进入公共采集箱并等首屏列表加载", "P": 1, "B": 1, "R": 3, "source": "DOCUMENTED", "ref": "browser-recipes.md §4"}
+      ],
+      "per_sku": [
+        {"name": "点货源ID输入框，键入 13 位货源ID", "P": 1, "B": 1, "K": 13, "M": 2, "source": "DOCUMENTED", "note": "ID 为 13 位数字实测样本"},
+        {"name": "点查询并等结果刷新", "P": 1, "B": 1, "M": 1, "R": 2, "source": "DOCUMENTED"},
+        {"name": "勾选命中行（需先确认是本次清单的品）", "P": 1, "B": 1, "M": 1, "source": "DOCUMENTED", "note": "确认为人工判断，故计 1 个 M"},
+        {"name": "点「铺货至Shopee轻出海」并等弹窗", "P": 1, "B": 1, "M": 1, "R": 3, "source": "DOCUMENTED"},
+        {"name": "在弹窗勾选目标店铺", "P": 1, "B": 1, "M": 1, "source": "DOCUMENTED"},
+        {"name": "点「开始铺货」并等提交返回", "P": 1, "B": 1, "M": 1, "R": 6, "source": "DOCUMENTED"},
+        {"name": "切到发布记录页，按货源ID查询状态", "P": 2, "B": 2, "K": 13, "M": 2, "R": 7, "source": "DOCUMENTED", "ref": "browser-recipes.md §6", "note": "R=页面加载 5s + 查询 2s"}
+      ]
+    },
+    {
+      "id": "batch_page",
+      "name": "改每页条数后批量勾选（高效法，本次商品能同页时）",
+      "batch_size": 10,
+      "per_batch": [
+        {"name": "进入公共采集箱，把每页条数改成 50/100", "P": 2, "B": 2, "M": 2, "R": 3, "source": "DOCUMENTED", "ref": "browser-recipes.md §5 操作坑"}
+      ],
+      "per_sku": [
+        {"name": "在列表中找到该货源行并勾选（核对 ID）", "P": 1, "B": 1, "M": 2, "source": "ASSUMED", "note": "人工一般在同页扫视定位，M 多一些"},
+        {"name": "点「铺货至Shopee轻出海」并等弹窗", "P": 1, "B": 1, "M": 1, "R": 3, "source": "DOCUMENTED"},
+        {"name": "在弹窗勾选目标店铺", "P": 1, "B": 1, "M": 1, "source": "DOCUMENTED"},
+        {"name": "点「开始铺货」并等提交返回", "P": 1, "B": 1, "M": 1, "R": 6, "source": "DOCUMENTED"},
+        {"name": "切到发布记录页，按货源ID查询状态", "P": 2, "B": 2, "K": 13, "M": 2, "R": 7, "source": "DOCUMENTED", "ref": "browser-recipes.md §6"}
+      ]
+    }
+  ],
+  "assumptions_doc": "source=DOCUMENTED 的步骤取自 references/browser-recipes.md 实拍的 UI 动作（点哪个按钮、在哪输入），操作数由动作本身推导；source=ASSUMED 的步骤操作数是估算，需跑一次无写入的 UI 点检校准（scripts/manual_baseline_model.py --checklist）。R（系统响应）默认值是保守估计，可用实测值覆盖。"
+}

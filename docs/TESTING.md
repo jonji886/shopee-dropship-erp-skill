@@ -8,7 +8,8 @@
 python3 -m pytest -q --basetemp=.pytest_tmp/t
 ```
 
-当前结果（2026-11-30 实测）：**94 passed**，全部 Mock/合成数据，零真实 ERP 写调用、零网络。
+当前结果：**111 passed**（2026-11-30 实测），全部 Mock/合成数据，零真实 ERP 写调用、零网络。
+数字以 `metrics.json → test_count` 为唯一真源：跑 `python3 scripts/metrics.py refresh --apply && python3 scripts/metrics.py write` 自动校准，`scripts/metrics.py check` 会在文档与真源不一致时报错（也被 pytest 收录）。
 
 ## 结构
 

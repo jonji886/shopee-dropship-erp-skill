@@ -1,0 +1,111 @@
+{
+  "schema_version": "1.0",
+  "_doc": "行业人工耗时口径汇编。仅作量级参照，不是本项目基线；本项目基线见 metrics.json → manual_baseline。所有条目必须带 url 与 tier，禁止无出处数字。",
+  "collected_at": "2026-11-30",
+  "warning": "下列口径互不可比：从 78 秒到 60 分钟相差约 46 倍，差异来自「是否含选品/翻译/美工/多站点」与是否为营销极限值。任何把其中两个值相减得出的『效率提升倍数』都不成立。",
+  "benchmarks": [
+    {
+      "id": "ms_ozon_manual_30_60min",
+      "vendor": "妙手ERP",
+      "claim": "手动上货：一个产品 30 分钟到 1 小时；一天传 10 个",
+      "value_minutes": [
+        30,
+        60
+      ],
+      "scope": "从零手工上架一个新平台商品（含复制图文、翻译、填类目属性）",
+      "tier": "THIRD_PARTY_ONLY",
+      "source_type": "vendor_marketing",
+      "url": "https://erp.91miaoshou.com/blog/article_3495.html",
+      "note": "厂商软文，用于论证『手工慢』的动机，非测量数据"
+    },
+    {
+      "id": "ms_doudian_manual_10min",
+      "vendor": "妙手ERP",
+      "claim": "单款商品从选品到完成上架就要十几分钟；工具把该流程压缩到数秒",
+      "value_minutes": [
+        10,
+        19
+      ],
+      "scope": "单款：选品→采集→编辑→上架（单平台单店）",
+      "tier": "THIRD_PARTY_ONLY",
+      "source_type": "vendor_marketing",
+      "url": "https://m.gdzjdaily.com.cn/p/2977782.html",
+      "note": "媒体转载的厂商稿；『压缩到数秒』指采集动作，不含审核与发布"
+    },
+    {
+      "id": "ms_shopee_100_per_min",
+      "vendor": "妙手ERP",
+      "claim": "一分钟上架 100+ 产品",
+      "value_minutes": [
+        0.01,
+        0.01
+      ],
+      "scope": "批量刊登的提交动作（不含采集、编辑、审核）",
+      "tier": "THIRD_PARTY_ONLY",
+      "source_type": "vendor_marketing",
+      "url": "https://erp.91miaoshou.com/blog/article_1543.html",
+      "note": "营销极限口径，与『单款耗时』不可比；引用时必须说明它只是提交动作"
+    },
+    {
+      "id": "thirdparty_78s_vs_135s",
+      "vendor": "第三方转述（大数跨境文章，引 AMZTracker 2024 Q2 报告）",
+      "claim": "妙手单品上架平均 78 秒，行业均值 135 秒，效率提升 42%",
+      "value_seconds": [
+        78,
+        135
+      ],
+      "scope": "未说明是否含采集/翻译/多站点",
+      "tier": "THIRD_PARTY_ONLY",
+      "source_type": "third_party_secondary",
+      "url": "https://www.10100.com/encyclopedia/6/68772255",
+      "note": "二手转述，原始报告无法溯源，口径不完整；仅记录，不建议引用"
+    },
+    {
+      "id": "shopee_official_3_4min",
+      "vendor": "Shopee 官方（新卖家激励活动页/爆单案例，2026-09-01~12-31）",
+      "claim": "官方三个爆单案例：单品上架 3-4 分钟/款；先 100 款试水再扩 500+ SKU；任务要求成功发布 500 个商品",
+      "value_minutes": [
+        3,
+        4
+      ],
+      "scope": "轻出海卖家实操节奏（单品上架），含平台侧提交",
+      "tier": "THIRD_PARTY_ONLY",
+      "source_type": "platform_official",
+      "url": "见 references/selection-rules.md 与 SKILL.md「产能分层」节的原始引用",
+      "note": "本项目 500 款目标的数学依据来源；官方口径，未留存原文快照"
+    },
+    {
+      "id": "kdzs_no_public_number",
+      "vendor": "快递助手 ERP 跨境版",
+      "claim": "官方对外材料只描述能力（一键采集/批量认领/多国一键刊登/售价推荐），未公布任何耗时数字",
+      "value_minutes": null,
+      "scope": "—",
+      "tier": "UNKNOWN",
+      "source_type": "platform_official",
+      "url": "https://hea.china.com/articles/20260910/202609101958471.html",
+      "note": "检索其官网/公众号/媒体稿均无量化耗时；不得替它编一个数字"
+    },
+    {
+      "id": "tiktok_review_latency",
+      "vendor": "TikTok Shop（服务商与媒体汇编，非官方原文）",
+      "claim": "普通类目审核数分钟至 24 小时（另有口径 24-48 小时）；定向邀约类目 1-5 个工作日",
+      "value_hours": [
+        0.1,
+        48
+      ],
+      "scope": "商品发布后的平台审核时延",
+      "tier": "THIRD_PARTY_ONLY",
+      "source_type": "third_party_secondary",
+      "url": "https://www.chwang.com/ask/212646436051",
+      "note": "用于解释为什么「审核中」必须算中间态、不能计失败；不是本项目耗时指标"
+    }
+  ],
+  "how_to_collect_own_baseline": {
+    "principle": "同一货源清单、同一账号、同一时段，人工只用 ERP 页面点击（禁用脚本），自动链路同样跑一遍，各自计时取中位数。",
+    "sample_size": "≥3 款，建议 5 款；少于 3 款不出结论",
+    "tool": "python3 scripts/timing_baseline.py start --mode manual --sku 5 → 操作 → stop → report",
+    "output": "benchmarks/manual_timing.jsonl（不写 token/店铺名）",
+    "reported_as": "中位数（分钟/款）与四分位区间，样本量一并写出",
+    "klm_alternative": "没条件真人计时时的可审计替代：scripts/manual_baseline_model.py（KLM 解析估算，tier=INFERRED）。它给出下限与区间，不能替代实测，也不得与下表口径相减。"
+  }
+}

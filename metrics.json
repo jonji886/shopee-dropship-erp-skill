@@ -1,0 +1,267 @@
+{
+  "schema_version": "1.0",
+  "_doc": "唯一指标真源。README/docs 的数字只能来自这里；改数先改本文件，再跑 `python3 scripts/metrics.py write` 渲染，`python3 scripts/metrics.py check` 校验。tier 取值见 README「指标体系」节。",
+  "updated_at": "2026-11-30",
+  "render": {
+    "title": "结果指标（自动生成，勿手改）",
+    "columns": [
+      "指标",
+      "值",
+      "n",
+      "口径",
+      "证据等级",
+      "日期"
+    ],
+    "groups": [
+      {
+        "name": "交付结果",
+        "ids": [
+          "e2e_site_success",
+          "e2e_first_terminal",
+          "e2e_all_terminal",
+          "test_count",
+          "linkfox_cost_per_batch"
+        ]
+      },
+      {
+        "name": "基线问题（改造前）",
+        "ids": [
+          "baseline_fail_rate",
+          "preflight_fail_coverage",
+          "failure_top_causes",
+          "downstream_coverage"
+        ]
+      },
+      {
+        "name": "运行台账（快照）",
+        "ids": [
+          "ledger_tasks"
+        ]
+      },
+      {
+        "name": "人工基线（实测未完成，先给模型下限）",
+        "ids": [
+          "manual_baseline",
+          "manual_baseline_klm"
+        ]
+      }
+    ]
+  },
+  "tiers": {
+    "VERIFIED": "本次任务中实际读到原始产物（文件/接口响应/可复现命令）",
+    "ARCHIVED_SUMMARY": "原始记录未归档，仅存本人汇总（口径可信但不可回溯到原始行）",
+    "THIRD_PARTY_ONLY": "厂商/第三方公开口径，非本项目实测",
+    "UNKNOWN": "无数据",
+    "INFERRED": "我基于公开模型/系数推导得出，非实测；必须写明推导方法与作用域"
+  },
+  "metrics": {
+    "e2e_site_success": {
+      "label": "端到端发布成功率（站点级）",
+      "value": 1.0,
+      "display": "42/42 站点（100%）",
+      "n": "6 SKU × 7 站点（2 批）",
+      "method": "verify_publish.py 逐站验收，acceptance=ALL_SITES_SUCCESS 才计入",
+      "tier": "VERIFIED",
+      "measured_at": "2026-11-30",
+      "evidence": [
+        "evidence/e2e_20261130/acceptance_batch1.csv",
+        "evidence/e2e_20261130/acceptance_batch2.csv"
+      ],
+      "reproduce": "python3 scripts/verify_publish.py --ids-file <ids> --start '<T0>' --wait"
+    },
+    "e2e_first_terminal": {
+      "label": "单批耗时·首个站点终态",
+      "value": 102.6,
+      "display": "102.6 s",
+      "n": "5 SKU（该批）",
+      "method": "publish_logs 轮询，记录最早出现终态站点的耗时",
+      "tier": "VERIFIED",
+      "measured_at": "2026-11-30",
+      "evidence": [
+        "evidence/e2e_20261130/acceptance_batch2.json"
+      ],
+      "reproduce": "同上 --wait（wait_meta.first_terminal_seconds）"
+    },
+    "e2e_all_terminal": {
+      "label": "单批耗时·全部站点终态",
+      "value": 122.9,
+      "display": "122.9 s",
+      "n": "5 SKU（该批）",
+      "method": "同上，全部品取得终态即停（7 次轮询）",
+      "tier": "VERIFIED",
+      "measured_at": "2026-11-30",
+      "evidence": [
+        "evidence/e2e_20261130/acceptance_batch2.json"
+      ],
+      "reproduce": "同上（wait_meta.elapsed_seconds）"
+    },
+    "test_count": {
+      "label": "Mock 测试用例数",
+      "value": 111,
+      "display": "111 passed",
+      "n": "111",
+      "method": "pytest 全绿；全部 Mock，零真实写操作",
+      "tier": "VERIFIED",
+      "measured_at": "2026-11-30",
+      "evidence": [
+        "tests/"
+      ],
+      "reproduce": "python3 -m pytest -q --basetemp=.pytest_tmp/t"
+    },
+    "linkfox_cost_per_batch": {
+      "label": "选品检索成本",
+      "value": 0.56,
+      "display": "≈ ¥0.56 / 批",
+      "n": "8 次调用/批",
+      "method": "LinkFox 消耗记录页逐笔对应实调（5 点/图搜、9 点/选品）",
+      "tier": "VERIFIED",
+      "measured_at": "2026-11-20",
+      "evidence": [
+        "SKILL.md"
+      ],
+      "reproduce": "LinkFox 后台消耗记录页"
+    },
+    "baseline_fail_rate": {
+      "label": "改造前发布失败率",
+      "value": 0.177,
+      "display": "17.7%（35/198）",
+      "n": "198 条发布记录",
+      "method": "ERP 发布记录逐条统计，任意站点失败即计入该品失败",
+      "tier": "ARCHIVED_SUMMARY",
+      "measured_at": "2026-10",
+      "evidence": [
+        "references/selection-rules.md"
+      ],
+      "reproduce": "erp_api_client.py logs --months 1（需 token，历史窗口已过）"
+    },
+    "preflight_fail_coverage": {
+      "label": "铺货前四道关卡可覆盖的失败占比",
+      "value": 0.6,
+      "display": "60%（21/35）",
+      "n": "35 条失败",
+      "method": "对 35 条失败逐条归因，判定是否属四道关卡可拦类型；含双因记录为 71%（25/35）",
+      "tier": "ARCHIVED_SUMMARY",
+      "measured_at": "2026-10",
+      "note": "口径为「可归因/可拦」，非上线前后对照实测；改造后失败率降幅尚无数据",
+      "evidence": [
+        "references/selection-rules.md"
+      ],
+      "reproduce": "人工归因，见 selection-rules.md 四附节"
+    },
+    "failure_top_causes": {
+      "label": "失败 Top 原因（实测条数）",
+      "value": null,
+      "display": "规格价差>7倍 9 / 库存超界 7-11 / 图片防盗链 5 / 包装类 11 次全败",
+      "n": "35 条失败",
+      "method": "逐条读 ERP 失败原文后归类",
+      "tier": "ARCHIVED_SUMMARY",
+      "measured_at": "2026-10",
+      "evidence": [
+        "references/selection-rules.md"
+      ],
+      "reproduce": "logs --advice 归因库对照"
+    },
+    "downstream_coverage": {
+      "label": "下游效果数据覆盖（曝光/点击/订单）",
+      "value": 0.0,
+      "display": "0/239 条（0%）",
+      "n": "239 条已发布记录",
+      "method": "backflow.csv 逐字段统计 t7/t20 曝光·点击·订单非空行数",
+      "tier": "VERIFIED",
+      "measured_at": "2026-11-30",
+      "note": "无出单数据，不得据此主张商业收益",
+      "evidence": [
+        "metrics.json（由 scripts/metrics.py refresh 计算）"
+      ],
+      "reproduce": "python3 scripts/metrics.py refresh"
+    },
+    "ledger_tasks": {
+      "label": "台账任务状态分布",
+      "value": null,
+      "display": "PUBLISHED 60 / SUBMITTED 72 / MANUAL_REVIEW 23 / PROCESSING 10 / FAILED 1",
+      "n": "166",
+      "method": "SQLite task_store stats 快照",
+      "tier": "VERIFIED",
+      "measured_at": "2026-11-30",
+      "note": "快照值，随运行变化；由 refresh 自动更新",
+      "evidence": [
+        "~/.workbuddy/secrets/shopee_listing.sqlite"
+      ],
+      "reproduce": "python3 database/task_store.py stats"
+    },
+    "manual_baseline": {
+      "label": "人工铺货耗时基线（分钟/款）",
+      "value": null,
+      "display": "未实测",
+      "n": "0",
+      "method": "待用 scripts/timing_baseline.py 记录人工实操计时；行业口径仅作量级参照，不替代自有基线",
+      "tier": "UNKNOWN",
+      "measured_at": null,
+      "evidence": [
+        "benchmarks/industry_baseline.json"
+      ],
+      "reproduce": "python3 scripts/timing_baseline.py start / stop / report"
+    },
+    "manual_baseline_klm": {
+      "label": "人工耗时·KLM 模型估算（下限）",
+      "value": 0.87,
+      "display": "≈ 0.87 分钟/款",
+      "n": "500 款 ≈ 7.2 小时",
+      "method": "KLM/GOMS 解析估算：UI 动作拆成 K/P/B/H/M/R 原子操作 × Card-Moran-Newell(1980) 公开系数求和；作用域仅「已在采集箱→提交→核对状态」，不含选品/采集/翻译/修图",
+      "tier": "INFERRED",
+      "measured_at": "2026-11-30",
+      "note": "模型是『熟练且无错』的下限，不含犹豫/看错行/弹窗打断/返工，真实人工必然更慢；不得与厂商『30-60 分钟/款』口径相减，作用域不同",
+      "evidence": [
+        "benchmarks/manual_task_model.json",
+        "scripts/manual_baseline_model.py"
+      ],
+      "reproduce": "python3 scripts/manual_baseline_model.py"
+    }
+  },
+  "doc_lint": {
+    "_doc": "文档一致性硬规则：forbidden 命中即 FAIL；数字断言必须与 metrics 对齐；结构必须价值优先。",
+    "forbidden": [
+      {
+        "pattern": "94 passed",
+        "why": "陈旧测试数（当前见 metrics.test_count）"
+      },
+      {
+        "pattern": "94 项",
+        "why": "陈旧测试数（当前见 metrics.test_count）"
+      },
+      {
+        "pattern": "6/6 全站成功",
+        "why": "口径不全，站点级结果见 metrics.e2e_site_success"
+      },
+      {
+        "pattern": "实测拦下\\s*60%",
+        "why": "『拦下』暗示已验证降幅，实为回顾性归因"
+      },
+      {
+        "pattern": "×130%",
+        "why": "已废弃结算价模板，正确口径为 ×150% + 3.00（selection-rules 第四节）"
+      }
+    ],
+    "assertions": [
+      {
+        "pattern": "(\\d+)\\s*passed",
+        "metric": "test_count",
+        "why": "测试数必须与 metrics.json 一致"
+      },
+      {
+        "pattern": "(\\d+)\\s*项\\s*Mock\\s*测试",
+        "metric": "test_count",
+        "why": "测试数必须与 metrics.json 一致"
+      }
+    ],
+    "required_headings": [
+      "结果",
+      "问题",
+      "方案",
+      "边界",
+      "怎么跑",
+      "指标体系",
+      "已知局限"
+    ]
+  }
+}

@@ -1,5 +1,7 @@
 # HANDOFF — Shopee Dropship ERP Skill 企业级改造 · 未完成工作交接
 
+> **数字口径**：本文是 2026-11-30 的交接快照，其中的测试数/指标可能已过时。当前数字一律以仓库根 `metrics.json` 为准（`python3 scripts/metrics.py check` 可校验）。
+
 > 交接日期：2026-11-30 ｜ 交接人：WorkBuddy Agent（已完成 Phase 0-4 及 Phase 5 大部分）
 > 仓库路径：`/Users/jizhongjian/.workbuddy/skills/shopee-light-listing`（git remote: github.com/jonji886/shopee-dropship-erp-skill）
 > **注意**：上面这个路径是**软链**，真实目录（git 仓库实体）是
