@@ -105,6 +105,7 @@ python3 scripts/health_check.py
 python3 scripts/erp_api_client.py token check          # 703 = 失效，按 references/erp-api.md 刷新
 
 # 2. 测试（全部 Mock，零真实写；不需要 token 和网络）
+mkdir -p .pytest_tmp/t
 python3 -m pytest -q --basetemp=.pytest_tmp/t
 
 # 3. 单批：取候选 → 匹配 → 采集 → 对账 → 清洗 → 铺货 → 验收
