@@ -202,6 +202,7 @@ class ERPClient:
                              retryable=False)
         limit = self.max_retries if retries is None else retries
         attempt = 0
+        auth_retried = False
         while True:
             self._throttle()
             exc = None
@@ -261,8 +262,8 @@ class ERPClient:
                     continue
             if etype == AUTH_EXPIRED:
                 # 一次 token 刷新机会（刷新链由 tm.refresh_hook 提供，不绕登录）
-                if not getattr(self, "_auth_retried", False):
-                    self._auth_retried = True
+                if not auth_retried:
+                    auth_retried = True
                     try:
                         token = self.tm.get()
                         continue

@@ -1,0 +1,10 @@
+{
+  "_comment": "ERP 错误响应样本（结构为实测外层 {success,errorCode,errorMessage}；703/707 为代码与文档实测口径，其余 errorCode 不臆造语义）",
+  "throttle_707": {"success": false, "errorCode": 707, "errorMessage": "操作过于频繁，请稍后再试"},
+  "token_expired_703": {"success": false, "errorCode": 703, "errorMessage": "登录已失效，请重新登录"},
+  "business_reject_sample": {"success": false, "errorCode": 500, "errorMessage": "系统异常"},
+  "validation_fail": {"success": false, "errorCode": null, "errorMessage": "商品详情图片不能为空"},
+  "ok_empty": {"success": true, "data": {}},
+  "ok_list": {"success": true, "data": {"list": [{"numIid": "1", "platNumIid": "1051619141136"}], "total": 1}},
+  "publish_accepted": {"success": true, "data": {"cacheKey": "async_test_001"}}
+}

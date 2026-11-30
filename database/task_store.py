@@ -38,7 +38,8 @@ if _HERE not in sys.path:
 from state_machine import (ALL_STATES, TERMINAL, TransitionError,  # noqa: E402
                            validate_transition)
 
-DEFAULT_DB = os.path.expanduser("~/.workbuddy/secrets/shopee_listing.sqlite")
+DEFAULT_DB = os.environ.get("PUBLISHED_LEDGER_DB") or os.path.expanduser(
+    "~/.workbuddy/secrets/shopee_listing.sqlite")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS listing_tasks (

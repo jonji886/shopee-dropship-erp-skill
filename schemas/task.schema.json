@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "shopee-light-listing/task.schema.json",
+  "title": "ListingTask",
+  "description": "铺货任务视图（与 database/task_store.py listing_tasks 行一一对应）。status 取值与 database/state_machine.py ALL_STATES 同源。",
+  "type": "object",
+  "required": ["task_id", "offer_id", "status", "created_at", "updated_at"],
+  "properties": {
+    "task_id": {"type": "string"},
+    "offer_id": {"type": "string", "description": "1688 货源ID（业务唯一键成分之一）"},
+    "item_id": {"type": ["string", "null"], "description": "ERP numIid（采集对账后回填）"},
+    "shop_id": {"type": "string", "description": "轻出海商户店 sellerId（业务唯一键成分之一）"},
+    "site_id": {"type": "string", "description": "站点；整品任务为空串（业务唯一键成分之一）"},
+    "status": {"type": "string", "enum": ["PENDING", "SUBMITTING", "SUBMITTED", "PROCESSING", "PUBLISHED", "PARTIAL_FAILED", "FAILED", "RECOVERY_PENDING", "RECOVERING", "RECOVERED", "MANUAL_REVIEW"]},
+    "title": {"type": ["string", "null"]},
+    "created_at": {"type": "string"},
+    "updated_at": {"type": "string"},
+    "retry_count": {"type": "integer", "minimum": 0},
+    "last_error": {"type": ["string", "null"], "description": "脱敏错误摘要；PARTIAL_FAILED 时须含失败站点列表"}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,74 @@
+{
+  "_comment": "合成样本，结构对齐真实 queryDetailByNumIid 返回（erp_probe/detail.json，2026-11-26 实测）；值为脱敏构造，不含真实店铺/个人信息。",
+  "numIid": "1575508551069364224",
+  "erpCode": "1051619141136",
+  "title": "测试防水袋透明可触屏密封挂绳手机套",
+  "price": "2.4",
+  "brand": "无品牌",
+  "cid": "122654001",
+  "approveStatus": "onsale",
+  "picUrl": "https://img.example.com/main1.jpg",
+  "itemImgs": [
+    {"created": "2026-05-14 13:23:20", "url": "https://img.example.com/main1.jpg"},
+    {"created": "2026-05-14 13:23:20", "url": "https://img.example.com/main2.jpg"},
+    {"created": "2026-05-14 13:23:20", "url": "https://img.example.com/main3.jpg"},
+    {"created": "2026-05-14 13:23:20", "url": "https://img.example.com/main4.jpg"},
+    {"created": "2026-05-14 13:23:20", "url": "https://img.example.com/main5.jpg"}
+  ],
+  "descImageList": [
+    {"created": "2026-05-14 13:23:20", "url": "https://img.example.com/desc1.jpg"},
+    {"created": "2026-05-14 13:23:20", "url": "https://img.example.com/desc2.jpg"}
+  ],
+  "desc": "<div>detail html</div>",
+  "itemWeight": "0.2",
+  "skus": [
+    {
+      "skuId": "6247489846845", "outerId": "F1605", "skuName": "黑色 双扣布绳款",
+      "color": "黑色", "price": "6.15", "quantity": "9999",
+      "picUrl": "https://img.example.com/sku_black.jpg",
+      "skuAttributesList": [
+        {"pName": "颜色", "pid": "3216", "vName": "黑色", "vid": "1001", "skuPicUrl": "https://img.example.com/sku_black.jpg"},
+        {"pName": "规格", "pid": "1236", "vName": "双扣布绳款", "vid": "2001"}
+      ],
+      "skuSort": 1
+    },
+    {
+      "skuId": "6247489846846", "outerId": "F1606", "skuName": "白色 双扣布绳款",
+      "color": "白色", "price": "6.8", "quantity": "9999",
+      "picUrl": "https://img.example.com/sku_white.jpg",
+      "skuAttributesList": [
+        {"pName": "颜色", "pid": "3216", "vName": "白色", "vid": "1002", "skuPicUrl": "https://img.example.com/sku_white.jpg"},
+        {"pName": "规格", "pid": "1236", "vName": "双扣布绳款", "vid": "2001"}
+      ],
+      "skuSort": 2
+    },
+    {
+      "skuId": "6247489846847", "outerId": "F1607", "skuName": "黑色 长绳款",
+      "color": "黑色", "price": "9.9", "quantity": "0",
+      "picUrl": "https://img.example.com/sku_black.jpg",
+      "skuAttributesList": [
+        {"pName": "颜色", "pid": "3216", "vName": "黑色", "vid": "1001", "skuPicUrl": ""},
+        {"pName": "规格", "pid": "1236", "vName": "长绳款", "vid": "2002"}
+      ],
+      "skuSort": 3
+    }
+  ],
+  "skuPropertyList": [
+    {"propertyId": "3216", "propertyName": "颜色", "propertyValueInfoList": [
+      {"valueId": "1001", "valueName": "黑色", "url": "https://img.example.com/sku_black.jpg"},
+      {"valueId": "1002", "valueName": "白色", "url": "https://img.example.com/sku_white.jpg"}
+    ]},
+    {"propertyId": "1236", "propertyName": "规格", "propertyValueInfoList": [
+      {"valueId": "2001", "valueName": "双扣布绳款", "url": ""},
+      {"valueId": "2002", "valueName": "长绳款", "url": ""}
+    ]}
+  ],
+  "itemAttributes": [
+    {"propertyId": "21292", "propertyName": "品牌", "propertyValueInfoList": [{"valueName": "无品牌"}]}
+  ],
+  "itemSourceLinks": [
+    {"sourceLink": "https://detail.1688.com/offer/1051619141136.html", "sourceNumIid": "1051619141136", "sourcePlatform": "1688"}
+  ],
+  "sourcePlatform": "1688",
+  "sourceType": "1"
+}

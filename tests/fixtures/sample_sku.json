@@ -1,0 +1,28 @@
+[
+  {
+    "_comment": "独立 SKU 片段样本（脱敏合成）：正常/缺图/零价/超库存/空属性 五种边界",
+    "case": "normal",
+    "skuId": "1", "price": "6.15", "quantity": "9999",
+    "skuAttributesList": [{"pid": "3216", "vid": "1001", "skuPicUrl": "https://img.example.com/a.jpg"}]
+  },
+  {
+    "case": "missing_pic",
+    "skuId": "2", "price": "6.8", "quantity": "10",
+    "skuAttributesList": [{"pid": "3216", "vid": "1002", "skuPicUrl": ""}]
+  },
+  {
+    "case": "zero_price",
+    "skuId": "3", "price": "0", "quantity": "10",
+    "skuAttributesList": [{"pid": "3216", "vid": "1003", "skuPicUrl": "https://img.example.com/c.jpg"}]
+  },
+  {
+    "case": "overstock",
+    "skuId": "4", "price": "9.9", "quantity": "9880000",
+    "skuAttributesList": [{"pid": "3216", "vid": "1001", "skuPicUrl": "https://img.example.com/a.jpg"}]
+  },
+  {
+    "case": "empty_attrs",
+    "skuId": "5", "price": "5.0", "quantity": "10",
+    "skuAttributesList": []
+  }
+]

@@ -173,9 +173,20 @@ def main():
     p.add_argument("--dry-run", action="store_true", help="只算 diff 与验证，不调写接口")
     p.add_argument("--approve", action="store_true", help="高风险（C类）修复的人工批准位")
     p.add_argument("--out", default="erp_data")
+    p.add_argument("--task-id", default=None, help="关联台账任务，写 JSONL 链路日志")
     a = p.parse_args()
+    logger = None
+    if a.task_id:
+        from task_logger import TaskLogger
+        logger = TaskLogger(task_id=a.task_id, out_dir=os.path.join(a.out, "logs"),
+                            quiet=True, extra={"item_id": a.num_iid})
     ok, msg, report = repair(a.num_iid, a.erp_code, a.mode, a.keep_title,
                              dry_run=a.dry_run, approve=a.approve, out_dir=a.out)
+    if logger:
+        logger.event("repair_completed", status="DRY_RUN" if a.dry_run else
+                     ("PASS" if ok else "FAIL"), error_type=None if ok else "REPAIR_FAIL",
+                     repair_mode=a.mode, risk_level=report.get("risk_level"))
+        logger.close()
     print(("OK " if ok else "FAIL"), a.num_iid, a.erp_code, a.mode,
           f"[{report['risk_level']}]", "|", msg)
     v = report.get("validation")
