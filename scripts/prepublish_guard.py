@@ -23,7 +23,9 @@ prepublish_guard.py — Shopee 轻出海 distribute 前硬闸（2026-11-12 新�
     8. 主图缺失或为 sorry 占位图（图片防盗链，发布必败）
        → 重采刷新或换同款 offer
     8b. 主图含中文（img_grade D 级，官方封面图禁文字；2026-11-19 图片语言策略）
-       → 换干净 offer 优先；救不回跑 aidge_client.py remove 后重采
+       → 换干净 offer 优先（正解在 Step2 选源期，select_gate 已前移硬拦）；
+       仅 Hero 品走 aidge remove → erp_upload.py 转存 OSS → update_erp_item.py 回写；
+       ⚠ 禁止"修复后重采"（重采拉回原图覆盖修复，2026-11-26 修正旧矛盾口径）
   WARN（不阻断，人工确认）：
     - 主图含英文/大段文字（img_grade C 级；纯尺寸标注可忽略）
     - 标题 > 45 字符（VN 站 Name translate failed 主因，建议缩短）
@@ -70,15 +72,41 @@ def _load_grade_ledger():
         return {}
 
 
+def _load_url_ledger():
+    """Step2 的 img_grade.py urls 打标账本（URL→grade），2026-11-26 起为首选缓存。"""
+    p = os.path.join(os.path.dirname(GRADE_LEDGER), "img_grade_url.json")
+    try:
+        return json.load(open(p, encoding="utf-8")) or {}
+    except Exception:
+        return {}
+
+
+def _save_url_ledger(d):
+    p = os.path.join(os.path.dirname(GRADE_LEDGER), "img_grade_url.json")
+    try:
+        json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+
+
 def grade_main_pic(sid, pic, ledger):
-    """分级顺序：P0 账本(img_grade_main.json, 键=货源ID) → guard 缓存 → 现场下载分级并回写。
-    返回 (grade, cjk) 或 ('', 0)。"""
+    """分级顺序（2026-11-26 提效改造）：
+      ① URL 账本 img_grade_url.json（Step2 已打标，直接复用，跳过现场 Swift OCR）
+      ② P0 账本 img_grade_main.json（键=货源ID） → ③ guard 缓存
+      ④ 现场下载分级，并把结果按 URL + 货源ID 双写回账本（供后续批次复用）。
+    原实现只查 ②，Step2 用 urls 模式打标的结果按货源ID查不到，导致每条都现场
+    下载+OCR，20 条首检实测 2 分 05 秒。
+    """
     sid = str(sid)
+    if not pic or "sorry" in pic:
+        return "", 0
+    url_ledger = _load_url_ledger()
+    hit = url_ledger.get(pic) or url_ledger.get(str(pic).split("?")[0])
+    if hit and hit.get("grade"):
+        return hit["grade"], int(hit.get("cjk") or 0)
     rec = ledger.get(sid) or _load_p0_ledger().get(sid)
     if rec and rec.get("grade"):
         return rec["grade"], int(rec.get("cjk") or 0)
-    if not pic or "sorry" in pic:
-        return "", 0
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import img_grade
@@ -96,6 +124,9 @@ def grade_main_pic(sid, pic, ledger):
             json.dump(existing, open(GRADE_LEDGER, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         except Exception:
             pass
+        # 按 ERP 实际 picUrl 回写 URL 账本：下一批同款/同图直接命中，不再现场 OCR
+        url_ledger[pic] = {"grade": g["grade"], "cjk": g["cjk"]}
+        _save_url_ledger(url_ledger)
         return g["grade"], g["cjk"]
     except Exception:
         return "", 0
@@ -120,21 +151,10 @@ def _token():
     sys.exit("[guard] 找不到 token：设置 ERP_TOKEN 或登录后写入 secrets")
 
 
-def post(path, body):
-    now = time.time()
-    wait = MIN_INTERVAL - (now - _last[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last[0] = time.time()
-    req = urllib.request.Request(BASE + path, data=json.dumps(body, ensure_ascii=False).encode(), method="POST")
-    req.add_header("Content-Type", "application/json;charset=UTF-8")
-    req.add_header("qnquerystring", _token())
-    req.add_header("appType", "3")
-    try:
-        r = urllib.request.urlopen(req, timeout=30)
-        return r.status, json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read().decode() or "{}")
+# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）。
+# 保留原 MIN_INTERVAL=2.0（queryDetail 实测 1s 会限流），限流由退避兜底而非整批失败。
+from erp_http import make_post  # noqa: E402
+post = make_post(_token, min_interval=MIN_INTERVAL, retries=3)
 
 
 def resolve_num_iids(source_ids):
@@ -259,7 +279,10 @@ def check_detail(dto, ledger=None):
         if grade == "D":
             issues.append({"level": "FAIL", "code": "pic_cn_text",
                            "msg": f"主图含中文{cjk}字（官方封面图禁文字；轻出海站点对中文营销图不友好）；"
-                                  f"优先换同款干净 offer，救不回再跑 aidge_client.py remove --non-object 3,4 后重采"})
+                                  f"优先换同款干净 offer（D 级本应在 Step2 选源期被 select_gate img_cn FAIL 拦下，"
+                                  f"漏到这里说明打标账本没跑）；仅 Hero 品允许 aidge_client.py remove --non-object 3,4 "
+                                  f"→ 结果图先经 erp_upload.py 转存 ERP OSS → update_erp_item.py 回写 itemImgs/picUrl；"
+                                  f"⚠ 修复回写后禁止重采（collect 幂等拉回 1688 原图会覆盖修复结果）"})
         elif grade == "C":
             issues.append({"level": "WARN", "code": "pic_en_text",
                            "msg": "主图含英文/大段文字（促销字风险，人工瞄一眼；纯尺寸标注可忽略）"})
@@ -288,6 +311,10 @@ def main():
     ap.add_argument("--source-ids", help="货源ID逗号分隔")
     ap.add_argument("--source-ids-file", help="清单文件（每行一个货源ID）")
     ap.add_argument("--out", default="./erp_data")
+    ap.add_argument("--only", default="",
+                    help="增量复检：只重查这些货源ID（逗号分隔），其余复用 --reuse-report 的首检 PASS 结论")
+    ap.add_argument("--reuse-report", default="",
+                    help="首检报告路径，默认 <out>/prepublish_guard_report.json")
     a = ap.parse_args()
 
     ids = []
@@ -298,37 +325,57 @@ def main():
     else:
         ap.error("需要 --source-ids 或 --source-ids-file")
 
-    mapping, miss = resolve_num_iids(ids)
+    # 2026-11-26 提效改造：修复后复检只重查变更品，其余复用首检 PASS 结论。
+    # 原实现把 20 条全量重拉详情（实测 0:57），实际只改了 2-3 条。
+    only = set(x.strip() for x in a.only.split(",") if x.strip()) if a.only else set()
+    reuse = {}
+    if only:
+        rp = a.reuse_report or os.path.join(a.out, "prepublish_guard_report.json")
+        if os.path.exists(rp):
+            try:
+                for r in json.load(open(rp, encoding="utf-8")):
+                    if r.get("sourceId") not in only and r.get("ok"):
+                        reuse[r["sourceId"]] = r
+                print(f"[guard] 增量复检：只重查 {len(only)} 个，复用首检 PASS {len(reuse)} 个（{rp}）")
+            except Exception as e:
+                print(f"[guard] ⚠ 首检报告读取失败({e})，退化为全量检查")
+                only, reuse = set(), {}
+        else:
+            print(f"[guard] ⚠ --only 指定但无首检报告 {rp}，退化为全量检查（安全优先）")
+            only, reuse = set(), {}
+
+    check_ids = sorted(only) if only else ids
+    mapping, miss = resolve_num_iids(check_ids)
     if miss:
         print(f"[guard] {len(miss)} 个货源ID不在采集箱（先 collect）: {miss}")
-    if not mapping:
+    if not mapping and not reuse:
         print("[guard] 无可检查商品")
         sys.exit(1)
 
     os.makedirs(a.out, exist_ok=True)
     grade_ledger = _load_grade_ledger()
-    report, fail_n = [], 0
+    report = list(reuse.values())
     for i, (sid, nid) in enumerate(mapping.items(), 1):
         dto = query_detail(nid)
         if dto is None:
             report.append({"sourceId": sid, "numIid": nid, "ok": False, "issues": [
                 {"level": "FAIL", "code": "query_fail", "msg": "详情拉取失败（限流？稍后重跑）"}]})
-            fail_n += 1
-            print(f"[{i}/{len(mapping)}] FAIL {sid} | 详情拉取失败")
+            print(f"[{i}/{len(check_ids)}] FAIL {sid} | 详情拉取失败")
             continue
         issues = check_detail(dto, grade_ledger)
         ok = not any(x["level"] == "FAIL" for x in issues)
-        if not ok:
-            fail_n += 1
         report.append({"sourceId": sid, "numIid": nid, "title": dto.get("title"),
                        "erpCode": dto.get("erpCode"), "ok": ok, "issues": issues})
-        print(f"[{i}/{len(mapping)}] {'PASS' if ok else 'FAIL'} {sid} | {str(dto.get('title'))[:36]}")
+        print(f"[{i}/{len(check_ids)}] {'PASS' if ok else 'FAIL'} {sid} | {str(dto.get('title'))[:36]}")
         for it in issues:
             print(f"  {'✗' if it['level']=='FAIL' else '⚠'} [{it['code']}] {it['msg']}")
 
+    order = {sid: i for i, sid in enumerate(ids)}
+    report.sort(key=lambda r: order.get(r.get("sourceId"), 99999))
+    fail_n = sum(1 for r in report if not r.get("ok"))
     out_path = os.path.join(a.out, "prepublish_guard_report.json")
     json.dump(report, open(out_path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-    print(f"\n闸门结果: {len(mapping)} 款，FAIL {fail_n} 款 → 报告 {out_path}")
+    print(f"\n闸门结果: {len(report)} 款（本轮实查 {len(mapping)}），FAIL {fail_n} 款 → 报告 {out_path}")
     if fail_n:
         print("存在 FAIL → 退出码 1，禁止 distribute。按提示修复后重跑本闸门。")
         sys.exit(1)

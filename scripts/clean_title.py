@@ -21,7 +21,7 @@ Shopee 轻出海标题清洗脚本（接口直连，实测通过）
   python3 clean_title.py clean-all --dry-run --out ./erp_data
 
 认证同 update_erp_item.py：qnquerystring=<JWT> + appType:3，
-token 存 scripts/erp_token.txt 或环境变量 ERP_TOKEN。
+token 优先读环境变量 ERP_QNQUERYSTRING/ERP_TOKEN 与 ~/.workbuddy/secrets/erp_qnquerystring。
 
 已知坑（2026-10-29 实测沉淀）：
   - queryDetailByNumIid 连续快速调用会触发后端限流（返回空 data），
@@ -33,6 +33,7 @@ token 存 scripts/erp_token.txt 或环境变量 ERP_TOKEN。
 import argparse, json, os, re, sys, time, urllib.request
 
 TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
+SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 2.0       # 批量请求间隔（实测 1s 会触发限流）
 RETRY_WAIT = 3.0         # 失败后重试等待
@@ -51,35 +52,31 @@ PLATFORM_WORDS = [
 # B. 仅开头连续删除的行话前缀
 PREFIX_WORDS = [
     "一件代发", "代发", "跨境", "外贸", "出口", "海外",
-    "原单", "尾单", "专供", "销售", "批发",
+    "原单", "尾单", "专供", "销售",
 ]
+
+# B2. 任意位置删除的行话词（2026-11-12 增补）：
+#     「批发」→wholesale、「现货」→in stock 均属 Shopee 官方《全托管-优化商品信息》
+#     明令禁词（服务相关：wholesale/COD/in stock）；「可定制」按标准款销售时不应
+#     出现在标题（轻出海只卖标准现货）。三者无正当产品词场景，任意位置删除安全。
+ANYWHERE_WORDS = ["批发", "现货", "可定制"]
 
 
 def _token():
-    t = os.environ.get("ERP_TOKEN")
+    t = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
     if t:
         return t.strip()
+    if os.path.exists(SECRETS_FILE):
+        return open(SECRETS_FILE, encoding="utf-8").read().strip()
     try:
-        return open(TOKEN_FILE).read().strip()
+        return open(TOKEN_FILE, encoding="utf-8").read().strip()
     except OSError:
-        sys.exit("[clean] 找不到 token：先设置 ERP_TOKEN 或写 scripts/erp_token.txt")
+        sys.exit("[clean] 找不到 token：先登录并设置 secrets 或 ERP_TOKEN")
 
 
-def post(path, body):
-    now = time.time()
-    wait = MIN_INTERVAL - (now - _last[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last[0] = time.time()
-    req = urllib.request.Request(BASE + path, data=json.dumps(body, ensure_ascii=False).encode(), method="POST")
-    req.add_header("Content-Type", "application/json;charset=UTF-8")
-    req.add_header("qnquerystring", _token())
-    req.add_header("appType", "3")
-    try:
-        r = urllib.request.urlopen(req, timeout=30)
-        return r.status, json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read().decode() or "{}")
+# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）
+from erp_http import make_post  # noqa: E402
+post = make_post(_token, min_interval=MIN_INTERVAL, retries=3)
 
 
 def clean_title(title):
@@ -97,6 +94,14 @@ def clean_title(title):
         if pat.search(title):
             removed.append(w)
             title = pat.sub("", title)
+
+    # B2. 任意位置删除行话词（批发/现货/可定制）
+    for w in ANYWHERE_WORDS:
+        pat = re.compile(re.escape(w))
+        if pat.search(title):
+            removed.append(w)
+            title = pat.sub("", title)
+            title = re.sub(r'[可现支持]+(?=[ |\-–,，.。、：:]|$)', '', title)  # 去残留孤立连接字
 
     # B. 循环删除开头连续的行话前缀（可能多个连在一起）
     changed = True

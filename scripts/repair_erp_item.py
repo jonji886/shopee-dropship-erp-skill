@@ -11,24 +11,25 @@
 import json, os, sys, time, urllib.request
 
 TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
+SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 BASE = "https://erp.kuaidizs.cn"
 _last = [0.0]
 
-def post(path, body):
-    now = time.time()
-    wait = 1.2 - (now - _last[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last[0] = time.time()
-    req = urllib.request.Request(BASE + path, data=json.dumps(body, ensure_ascii=False).encode(), method="POST")
-    req.add_header("Content-Type", "application/json;charset=UTF-8")
-    req.add_header("qnquerystring", open(TOKEN_FILE).read().strip())
-    req.add_header("appType", "3")
-    try:
-        r = urllib.request.urlopen(req, timeout=30)
-        return r.status, json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read().decode() or "{}")
+
+def _token():
+    value = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
+    if value:
+        return value.strip()
+    if os.path.exists(SECRETS_FILE):
+        return open(SECRETS_FILE, encoding="utf-8").read().strip()
+    if os.path.exists(TOKEN_FILE):
+        return open(TOKEN_FILE, encoding="utf-8").read().strip()
+    sys.exit("[repair] 找不到 token：设置 ERP_QNQUERYSTRING/ERP_TOKEN 或先登录")
+
+
+# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）
+from erp_http import make_post  # noqa: E402
+post = make_post(_token, min_interval=1.2, retries=3)
 
 def query_detail(num_iid):
     st, resp = post("/item/center/queryDetailByNumIid", {"numIid": num_iid})
@@ -103,12 +104,12 @@ def repair(num_iid, erp_code, mode, keep_title=None):
             dto[field] = keep
         changed = removed
     if mode == "price_cap":
-        # 删除极端价格 SKU，把 最高/最低 ≤ 7 倍 压进红线（保留尽量多主销规格）
+        # 删除极端价格 SKU，把 最高/最低 ≤ 3 倍 压进官方全托管规范（保留尽量多主销规格）
         prices = [_price(s.get("price")) for s in skus]
         valid = [p for p in prices if p is not None]
         if valid:
             ratio = max(valid) / min(valid) if min(valid) > 0 else 1
-            while ratio > 7.0 and len(skus) > 1:
+            while ratio > 3.0 and len(skus) > 1:
                 ps = [_price(s.get("price")) for s in skus]
                 vp = [p for p in ps if p is not None]
                 if not vp or min(vp) <= 0:
@@ -193,7 +194,9 @@ def repair(num_iid, erp_code, mode, keep_title=None):
                             changed += 1
                 for prop in (dto.get("skuPropertyList") or []):
                     for v in (prop.get("propertyValueInfoList") or []):
-                        if v.get("url") and v["url"] != main_pic:
+                        # 注意：必须覆盖"本来没有 url"的选项（1688 常缺个别颜色的图），
+                        # 否则选项图数仍少于选项数，Shopee 报"图片数量不等于选项数量"。
+                        if v.get("url") != main_pic:
                             v["url"] = main_pic
                             changed += 1
     st, resp = post("/item/center/updateErpItemByNumIid",

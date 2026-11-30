@@ -11,7 +11,7 @@
     会被后端当作"新建商品"插入采集箱（生成新 numIid、原记录不动）——务必用 queryDetail 先拉全量再改。
   - descImageList 为空的商品发布到 Shopee 会报"商品详情图片不能为空"；
     本脚本的 update 可以顺带写入 descImageList/itemImgs（传 URL 数组即可），但 URL 必须真实可达。
-  - 认证：qnquerystring=<JWT> + appType:3，token 存 scripts/erp_token.txt（失效报 703，需从浏览器重新导出）。
+  - 认证：qnquerystring=<JWT> + appType:3；token 优先环境变量与 ~/.workbuddy/secrets/erp_qnquerystring。
 
 用法：
   python3 update_erp_item.py query --num-iid <ERP内部ID>            # 拉详情（只读）
@@ -25,36 +25,28 @@
 import argparse, csv, json, os, sys, time, urllib.request
 
 TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
+SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 1.0
 _last = [0.0]
 
 
 def _token():
-    t = os.environ.get("ERP_TOKEN")
+    t = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
     if t:
         return t.strip()
+    if os.path.exists(SECRETS_FILE):
+        return open(SECRETS_FILE, encoding="utf-8").read().strip()
     try:
-        return open(TOKEN_FILE).read().strip()
+        return open(TOKEN_FILE, encoding="utf-8").read().strip()
     except OSError:
-        sys.exit("[erp] 找不到 token：先设置环境变量 ERP_TOKEN，或写 scripts/erp_token.txt")
+        sys.exit("[erp] 找不到 token：先登录并设置 secrets 或 ERP_TOKEN")
 
 
-def post(path, body):
-    now = time.time()
-    wait = MIN_INTERVAL - (now - _last[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last[0] = time.time()
-    req = urllib.request.Request(BASE + path, data=json.dumps(body, ensure_ascii=False).encode(), method="POST")
-    req.add_header("Content-Type", "application/json;charset=UTF-8")
-    req.add_header("qnquerystring", _token())
-    req.add_header("appType", "3")
-    try:
-        r = urllib.request.urlopen(req, timeout=30)
-        return r.status, json.loads(r.read().decode())
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read().decode() or "{}")
+# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）。
+# 原实现只有 1s 节流，批量调用触发 707 后整批标失败，靠外层循环自愈。
+from erp_http import make_post  # noqa: E402
+post = make_post(_token, min_interval=MIN_INTERVAL, retries=3)
 
 
 def query_detail(num_iid):

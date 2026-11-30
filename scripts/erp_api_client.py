@@ -199,7 +199,27 @@ def _load_token_raw(args):
 
 def _scan_chrome_storage():
     """best-effort：从本机 Chrome 的 Local/Session Storage 落盘文件扫 erp 的 JWT（无需启动浏览器）。
-    若用户关闭了 ERP 标签页，sessionStorage 可能未落盘，返回 None，交由 Agent 浏览器自动化兜底。"""
+    2026-11-19 升级：优先用 erp_token_grab.py 的完整 LevelDB 解析器（snappy 解压 + UTF-16LE 解码；
+    旧裸 regex 对 Session Storage 的 UTF-16LE 值和 snappy 压缩 .ldb 必然匹配不到——这正是坑 6 的根因），
+    解析器不可用时回退旧 regex。若用户关闭了 ERP 标签页，sessionStorage 可能未落盘，返回 None，
+    交由 Agent 浏览器自动化兜底。"""
+    # 优先：完整解析器（移植自 tiktok-light-listing，同一 ERP 同一 token 机制）
+    try:
+        import erp_token_grab
+        tokens = erp_token_grab.grab_tokens()
+        now = time.time()
+        alive = []
+        for _mtime, tok in tokens:
+            payload, exp = decode_jwt(tok)
+            if exp and exp > now and payload and (payload.get("iss") == "jwt_auth0" or "userId" in payload):
+                alive.append((exp, tok))
+        if alive:
+            alive.sort(key=lambda x: x[0], reverse=True)
+            return alive[0][1]
+        return None
+    except Exception:
+        pass
+    # 回退：旧裸 regex（对 Local Storage 的 UTF-8 .log 有效，对 snappy/UTF-16LE 无效）
     base = os.path.expanduser("~/Library/Application Support/Google/Chrome/Default")
     if not os.path.isdir(base):
         return None
@@ -271,7 +291,7 @@ def ensure_token(args):
     sys.exit(2)
 
 
-def _post(path, body, args, _retried=False):
+def _post(path, body, args, _retried=False, retries=3, _rate_retry=0):
     global _last_ts
     now = time.time()
     if now - _last_ts < MIN_INTERVAL:
@@ -303,10 +323,15 @@ def _post(path, body, args, _retried=False):
                 if fresh:
                     _save_token(fresh)
                     print("[erp][token] 已从浏览器刷新，重试请求")
-                    return _post(path, body, args, _retried=True)
+                    return _post(path, body, args, True, retries, _rate_retry)
             print(_REFRESH_GUIDE)
             sys.exit(2)
-        if code == 707:
+        if code == 707 or "频繁" in str(msg) or "操作过于" in str(msg):
+            if _rate_retry < retries:
+                wait = 4 * (_rate_retry + 1)
+                print(f"[erp][限流] 707，{wait}s 后重试（{_rate_retry + 1}/{retries}）")
+                time.sleep(wait)
+                return _post(path, body, args, _retried, retries, _rate_retry + 1)
             sys.exit(f"[erp] 触发限流(707)：{msg}。请等待后再试，或调大 MIN_INTERVAL")
         sys.exit(f"[erp] 接口错误 {path}: code={code} msg={msg}")
     return j.get("data") or {}
@@ -336,7 +361,7 @@ def _write_out(args, name, rows, default_dir="erp_data"):
 def cmd_distribute(args):
     """Step5 铺货提交（写操作）：把采集箱商品铺货到 Shopee 轻出海店铺。
 
-    接口 POST /item/distribute/batchPublish（curl 直连实测成功，任务真实进入队列）。
+    接口 POST /item/distribute/batchPublish；success 仅表示请求接受，是否建任务须查 logs。
     流程：items 拿 numIid → shops 确认有效店铺 → 构造 distribItemVos 分批(每批4个)提交。
     """
     ids = [i.strip() for i in (args.ids or "").split(",") if i.strip()]
@@ -392,11 +417,11 @@ def cmd_distribute(args):
         chunk = vos[x:x + 4]
         body = {"distribItemVos": chunk, "distributionTotalNum": total}
         d2 = _post("/item/distribute/batchPublish", body, args)
-        batch_rows.append({"批次": x // 4 + 1, "提交数": len(chunk), "成功": d2.get("success", True)})
+        batch_rows.append({"批次": x // 4 + 1, "提交数": len(chunk), "请求接受": d2.get("success", True)})
     csv_path, json_path = _write_out(args, "distribute_result", batch_rows)
-    print(f"[erp] 铺货提交: {total} 个商品 → {target['sellerNick']}，任务已进入发布队列")
+    print(f"[erp] 铺货请求已接受: {total} 个商品 → {target['sellerNick']}（不等于已创建新任务）")
     print(f"  明细: CSV {csv_path} / JSON {json_path}")
-    print(f"  [提示] 终态异步，稍后用 logs --months 1 查状态（success=成功/fail=失败/processing/examine=中间态）")
+    print(f"  [提示] 先查 logs 是否出现新 taskId/platformItemId，再用 verify_publish 做逐站验收")
 
 
 def cmd_token(args):
@@ -463,6 +488,186 @@ def cmd_items(args):
     csv_path, json_path = _write_out(args, "shared_goods", rows)
     print(f"[erp] 采集箱: total={d.get('total')} 本页={len(rows)}")
     print(f"  CSV : {csv_path}\n  JSON: {json_path}")
+
+
+def _img_url(x):
+    """图片字段既可能是 {"url": ...} 也可能是裸字符串，统一取值。"""
+    if isinstance(x, dict):
+        return str(x.get("url") or "")
+    return str(x or "")
+
+
+def _load_img_baseline(path):
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _scan_collection(args):
+    """拉采集箱条目（返回 [ {货源ID, numIid, 标题} ]），支持 --ids 或全量翻页。"""
+    out = []
+    ids = [i.strip() for i in (args.ids or "").split(",") if i.strip()]
+    if ids:
+        d = _post("/item/center/queryErpItemListPage",
+                  {"pageNo": 1, "pageSize": 100, "platNumIidList": ids}, args, retries=3)
+        for it in d.get("list") or []:
+            out.append({"sid": str(_pick(it, "platNumIid", "erpCode")),
+                        "numIid": it.get("numIid", ""),
+                        "title": it.get("title", "")})
+        return out
+    page = 1
+    total = None
+    while True:
+        d = _post("/item/center/queryErpItemListPage", {"pageNo": page, "pageSize": 100},
+                  args, retries=3)
+        lst = d.get("list") or []
+        if not lst:
+            break
+        for it in lst:
+            out.append({"sid": str(_pick(it, "platNumIid", "erpCode")),
+                        "numIid": it.get("numIid", ""),
+                        "title": it.get("title", "")})
+        total = d.get("total") or total
+        # total 字段实测不可靠（同一分页可能返回 0 / 偏大 / 偏小，见 off-shelf.md 5.1），
+        # 依赖它会提前 break 导致采集数据不全。只用本页条数判断是否到底。
+        if len(lst) < 100:
+            break
+        page += 1
+        if page > 200:  # 防死循环
+            print(f"[erp] 警告: 分页超过 200 页，可能存在重复返回，已停止（total={total}）")
+            break
+    return out
+
+
+def cmd_imgcheck(args):
+    """图集完整性巡检（只读）：发现"静默少图"、首图漂移、描述图为空、白底图缺失。
+
+    两种模式：
+      --snapshot  记录当前 itemImgs 张数 + 首图 URL 作为基线（采集完成后立刻跑）
+      默认（无 --snapshot）  与基线比对 + 绝对阈值检查
+
+    为什么必须自建基线：picUrl 与 itemImgs[0] 在 231/231 条上恒等，
+    拿 picUrl 当"源首图"永远比不出差异；而第三方"整图过滤"命中后是静默丢图，
+    无提示、无序号区分，只能靠采集前后快照对比发现。
+    """
+    items = _scan_collection(args)
+    if not items:
+        sys.exit("[erp] 采集箱无条目（检查 --ids 或登录态）")
+    if args.limit and len(items) > args.limit:
+        items = items[:args.limit]
+
+    baseline_path = args.baseline or os.path.join(
+        getattr(args, "out", None) or "erp_data", "img_baseline.json")
+    baseline = _load_img_baseline(baseline_path)
+    snapshot = {} if args.snapshot else baseline
+
+    rows = []
+    print(f"[erp] imgcheck: {len(items)} 个商品，{'写基线' if args.snapshot else '比对基线'}"
+          f"（基线文件 {baseline_path}）")
+    for idx, it in enumerate(items, 1):
+        if idx % 20 == 0:
+            print(f"  ... {idx}/{len(items)}")
+        dto = {}
+        if it["numIid"] not in ("", None):
+            if idx > 1:
+                time.sleep(args.interval)  # queryDetailByNumIid 限流比列表接口严，逐条留间隔
+            try:
+                dto = _post("/item/center/queryDetailByNumIid", {"numIid": it["numIid"]},
+                            args, retries=3) or {}
+            except SystemExit as e:
+                dto = {"__err": str(e)}
+                print(f"  [中止] {it['sid']} 详情拉取失败：{e}")
+
+        imgs = [_img_url(x) for x in (dto.get("itemImgs") or [])]
+        descs = [_img_url(x) for x in (dto.get("descImageList") or [])]
+        bgs = [_img_url(x) for x in (dto.get("whiteBgImageList") or [])]
+        n_img, n_desc, n_bg = len(imgs), len(descs), len(bgs)
+        first = imgs[0] if imgs else ""
+
+        base = snapshot.get(it["sid"]) or {}
+        base_n = base.get("n_img")
+        base_first = base.get("first") or ""
+
+        notes, verdict = [], "OK"
+        if dto.get("__err"):
+            verdict = "ERROR"
+            notes.append(f"详情拉取失败: {dto['__err'][:80]}")
+        else:
+            if n_img == 0:
+                verdict = "FAIL"
+                notes.append("图集为空（无法铺货）")
+            elif n_img < 3:
+                verdict = "FAIL"
+                notes.append(f"图集仅 {n_img} 张，低于平台下限 3 张")
+            if n_desc == 0:
+                verdict = "FAIL"
+                notes.append("描述图为空（发布必报『商品详情图片不能为空』）")
+            if n_img and base_n is not None and n_img < int(base_n):
+                if verdict == "OK":
+                    verdict = "FAIL"
+                notes.append(f"少图 {int(base_n) - n_img} 张（基线 {base_n} → 现 {n_img}），疑似整图过滤")
+            if first and base_first and first != base_first:
+                if verdict == "OK":
+                    verdict = "SUSPECT"
+                notes.append("首图与基线不一致（被替换或被过滤后顺位顶上）")
+            if n_img < 5 and verdict == "OK":
+                verdict = "WARN"
+                notes.append(f"图集仅 {n_img} 张，不足 5 张（源图少或已被过滤，需人工核）")
+            if base_n is None:
+                if verdict == "OK":
+                    verdict = "NO_BASELINE"
+                notes.append("无基线，无法判断是否静默少图；先跑 --snapshot 再采集对比")
+
+        snapshot[it["sid"]] = {
+            "n_img": n_img, "n_desc": n_desc, "n_bg": n_bg, "first": first,
+            "title": it["title"][:40],
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        rows.append({
+            "货源ID": it["sid"],
+            "ERP内部ID": it["numIid"],
+            "标题": it["title"][:40],
+            "图集张数": n_img,
+            "基线张数": base_n if base_n is not None else "",
+            "描述图张数": n_desc,
+            "白底图张数": n_bg,
+            "首图": first,
+            "首图变化": "是" if (first and base_first and first != base_first) else "",
+            "结论": verdict,
+            "明细": "；".join(notes),
+        })
+
+    if args.snapshot:
+        os.makedirs(os.path.dirname(baseline_path) or ".", exist_ok=True)
+        with open(baseline_path, "w", encoding="utf-8") as f:
+            json.dump(snapshot, f, ensure_ascii=False, indent=1)
+        n0 = sum(1 for r in rows if r["图集张数"] < 5)
+        print(f"[erp] 基线已写 {baseline_path}：{len(rows)} 条；图集<5张 {n0} 个")
+        csv_path, json_path = _write_out(args, "imgcheck_snapshot", rows)
+        print(f"  CSV : {csv_path}\n  JSON: {json_path}")
+        return
+
+    csv_path, json_path = _write_out(args, "imgcheck_report", rows)
+    cnt = {}
+    for r in rows:
+        cnt[r["结论"]] = cnt.get(r["结论"], 0) + 1
+    n_bg0 = sum(1 for r in rows if r["白底图张数"] == 0)
+    print("\n[erp] 结论分布: " + "，".join(f"{k}={v}" for k, v in sorted(cnt.items())))
+    print(f"[erp] 白底图缺失: {n_bg0}/{len(rows)}（该字段从未被填充则为全量缺失，不算告警）")
+    bad = [r for r in rows if r["结论"] in ("FAIL", "SUSPECT")]
+    if bad:
+        print(f"[erp] 需处理 {len(bad)} 个：")
+        for r in bad[:20]:
+            print(f"  - {r['货源ID']} [{r['结论']}] {r['明细']}")
+        if len(bad) > 20:
+            print(f"  ... 其余 {len(bad) - 20} 个见报告")
+    print(f"  CSV : {csv_path}\n  JSON: {json_path}")
+    if cnt.get("FAIL"):
+        sys.exit(1)
 
 
 def _fetch_log_window(start, end, args, ids):
@@ -780,7 +985,15 @@ def main():
     pst.add_argument("--ids", default="", help="按货源ID筛选，逗号分隔")
     pst.add_argument("--out", default="")
 
-    for sp in (pi, pl, ps, pc, pd, pst):
+    pig = sub.add_parser("imgcheck", help="图集完整性巡检（只读）：查静默少图/首图漂移/描述图为空")
+    pig.add_argument("--ids", default="", help="货源ID清单，逗号分隔；留空=全量（配合 --limit 抽样）")
+    pig.add_argument("--limit", type=int, default=0, help="只查前 N 个（抽样验证用）")
+    pig.add_argument("--interval", type=float, default=2.5, help="逐条查详情的间隔秒数，默认 2.5（低于此值易触发 707）")
+    pig.add_argument("--snapshot", action="store_true", help="记录基线（采集完成后跑），不比对")
+    pig.add_argument("--baseline", default="", help="基线文件路径，默认 <out>/img_baseline.json")
+    pig.add_argument("--out", default="")
+
+    for sp in (pi, pl, ps, pc, pd, pst, pig):
         sp.add_argument("--token", default="")
     args = p.parse_args()
 
@@ -800,6 +1013,8 @@ def main():
             cmd_distribute(args)
         elif args.cmd == "sites":
             cmd_sites(args)
+        elif args.cmd == "imgcheck":
+            cmd_imgcheck(args)
 
 
 if __name__ == "__main__":

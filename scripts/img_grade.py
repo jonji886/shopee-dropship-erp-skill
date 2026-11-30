@@ -25,6 +25,7 @@
 """
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -182,21 +183,43 @@ def cmd_main(args):
 
 
 def cmd_urls(args):
-    res = load_existing(args.out)
+    """2026-11-26 提效改造：
+    ① 以 img_grade_url.json（URL→grade）为唯一权威缓存，命中即跳过下载+Swift OCR；
+       原实现每批都重打、且 urls 模式用序号 1/2/3 当 sid，跨批互相覆盖，白跑大量 OCR。
+    ② 不再覆盖 img_grade_main.json（按货源ID键，prepublish_guard 的 P0 账本要用），
+       避免污染后闸门按货源ID查不到、又现场 OCR 一次。
+    ③ 本地缓存文件名用 URL hash，跨批稳定；--redo 可强制重打。
+    """
+    up = Path(args.out) / "img_grade_url.json"
+    url_idx = {}
+    if up.exists():
+        try:
+            url_idx = json.load(open(up, encoding="utf-8")) or {}
+        except Exception:
+            url_idx = {}
+
     pairs = []
     for line in open(args.file, encoding="utf-8"):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")
-        sid, url = (parts[0], parts[1]) if len(parts) > 1 else (str(len(pairs) + 1), parts[0])
-        pairs.append((sid, url))
+        sid, url = (parts[0], parts[1]) if len(parts) > 1 else ("", parts[0])
+        key = hashlib.md5(url.encode("utf-8")).hexdigest()[:16]
+        pairs.append((sid, url, key))
+
     imgdir = Path(args.out) / "grade_imgs"
     imgdir.mkdir(parents=True, exist_ok=True)
-    fails = 0
-    for i, (sid, url) in enumerate(pairs, 1):
-        p = imgdir / ("%s_u.jpg" % sid)
-        rec = {"source_id": sid, "pic": url}
+    fails = hit = graded = 0
+    for i, (sid, url, key) in enumerate(pairs, 1):
+        cached = url_idx.get(url) or url_idx.get(url.split("?")[0])
+        if cached and cached.get("grade") and not args.redo:
+            hit += 1
+            print("[%d/%d] HIT %s grade=%s（账本复用，跳过 OCR）" % (
+                i, len(pairs), url[:52], cached["grade"]), flush=True)
+            continue
+        p = imgdir / ("%s_u.jpg" % key)
+        rec = {"source_id": sid or key, "pic": url}
         if not dl(url, p):
             rec.update(grade="", fail="download")
             fails += 1
@@ -207,23 +230,15 @@ def cmd_urls(args):
             except Exception as e:
                 rec.update(grade="", fail="ocr:%s" % str(e)[:60])
                 fails += 1
-        res[sid] = rec
-        print("[%d/%d] %s grade=%s" % (i, len(pairs), sid, rec.get("grade")), flush=True)
+        if rec.get("grade"):
+            url_idx[url] = {"grade": rec["grade"], "cjk": rec.get("cjk", 0)}
+            graded += 1
+        print("[%d/%d] %s grade=%s" % (i, len(pairs), url[:52], rec.get("grade")), flush=True)
         time.sleep(0.2)
-    write_out(args.out, res)
-    # URL 索引账本（select_gate 按 imageUrl 查）
-    url_idx = {}
-    for r in res.values():
-        if r.get("pic") and r.get("grade"):
-            url_idx[r["pic"]] = {"grade": r["grade"], "cjk": r.get("cjk", 0)}
-    up = Path(args.out) / "img_grade_url.json"
-    if up.exists():
-        try:
-            url_idx = {**json.load(open(up, encoding="utf-8")), **url_idx}
-        except Exception:
-            pass
+
     json.dump(url_idx, open(up, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    print("[done] URL 账本 →", up, len(url_idx), "条")
+    print("[done] URL 账本 → %s 共 %d 条；本轮命中复用 %d，新打标 %d，失败 %d"
+          % (up, len(url_idx), hit, graded, fails))
     return 2 if fails else 0
 
 
@@ -239,6 +254,7 @@ def main():
     u = sp.add_parser("urls")
     u.add_argument("--file", required=True)
     u.add_argument("--out", default=str(ROOT / "erp_data"))
+    u.add_argument("--redo", action="store_true", help="强制重打标（忽略 URL 账本缓存）")
     u.set_defaults(fn=cmd_urls)
     args = ap.parse_args()
     sys.exit(args.fn(args) or 0)

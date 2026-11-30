@@ -4,6 +4,14 @@
 > 用途：链接采集提交（Step3）、公共采集箱对账（Step4）、发布记录去重比对（Step4.5）、发布记录统计（Step6）、店铺预查+铺货提交（Step5）全部从「浏览器点击」改为接口直连，更快更准。
 > Step5 铺货提交走 `distribute` 命令（写操作，接口直连实测成功）；浏览器仅作兜底（`browser-recipes.md` 第5节）。
 
+## 目录
+- 0. 合规与边界
+- 1. token 存储与刷新
+- 2. 接口契约与返回字段
+- 3. 命令用法（含新任务验收）
+- 4. 已知坑清单
+- 5. 回退
+
 ## 0. 合规与边界（先读）
 
 - **只读命令**（items/logs/shops）：只做查询，不提交、不铺货、不删除。
@@ -76,7 +84,7 @@ python3 scripts/erp_api_client.py token --decode       # 解码 JWT payload 与 
 ```
 - `publishConfig` 可选（`{weight, weightSet, packageLength, packageWidth, packageHeight, packageSet}`，来自「铺货设置」弹窗表单；不传则用 ERP 已保存默认）。
 - 每批 4 个（前端 `slice(4)` 循环 + Promise.all 并发；**客户端串行分批**，避免触发 707 限流）。
-- 提交成功返回 `{"data":null,"success":true}`，任务异步进入发布队列，终态用 queryLogs 查。
+- 提交返回 `{"data":null,"success":true}` **仅表示请求被接受**；不保证新 taskId 已创建。必须用 queryLogs 验证新任务，再查逐站终态。曾发布过的同一采集箱身份可能被静默去重。
 
 **queryErpItemListPage 可选筛选**：`claimPlatformList:[""]`(只看未认领)、`platNumIidList:[货源ID...]`、`title`、`operatorIdList`、`multiShopS:[{platform,sellerId}]`、`gmtCreatedStart/End`、`itemIds`(逗号分隔)。
 
@@ -90,7 +98,7 @@ python3 scripts/erp_api_client.py token --decode       # 解码 JWT payload 与 
 
 queryErpItemListPage.list[]：`platNumIid`(货源ID=1688 offerId)、`numIid`(ERP内部ID)、`erpCode`、`title`、`priceLow/priceTop`、`sourceName`、`claimStatus`、`claimPlatformList`、`gmtCreated`、`itemSourceLinks[].sourceLink`(1688链接)、`picUrl`。
 
-queryLogs.list[]：`status`(success/fail/processing/examine)、`itemId`(货源ID)、`title`/`fromTitle`、`createTime`(发布时间)、`platform`(=shopees)、`shopName`、`errorMessage`(失败原因全文，如"规格之间价格比例不能大于7倍")、`extInfo.ITEM_SOURCE_NUM_IID`、`sitePublishStatusList[]`(站点级状态：status=SUCCESS/FAILED/DRAFT/PENDING_ASYNC + siteCode + failReason)、`extInfo.CROSS_MULTINATIONAL_DISTRIBUTION_RESULT`(同内容的 JSON 字符串：region/status/error)、`taskId`。
+queryLogs.list[]：`status`(success/fail/processing/examine)、`itemId`(货源ID)、`platformItemId`(新平台商品ID)、`title`/`fromTitle`、`createTime`(发布时间)、`platform`(=shopees)、`shopName`、`errorMessage`(失败原因全文，如历史平台报错"规格之间价格比例不能大于7倍"；当前内部闸门更严格为3倍)、`extInfo.ITEM_SOURCE_NUM_IID`、`sitePublishStatusList[]`(站点级状态：status=SUCCESS/FAILED/DRAFT/PENDING_ASYNC + siteCode + failReason)、`extInfo.CROSS_MULTINATIONAL_DISTRIBUTION_RESULT`(同内容的 JSON 字符串：region/status/error)、`taskId`。
 
 > **⚠️ 监控盲点（2026-11-04 实测，最重要的一条）**：顶层 `status=success` 只表示「刊登任务提交成功」，**不代表各站点平台审核通过**。轻出海会把商品分发到 7 个站点（BR/MX/MY/PH/TH/TW/VN），每个站点独立二审；站点级失败**只**写在 `sitePublishStatusList` 里，顶层 `status` 仍是 success、`errorMessage` 仍为空。只看顶层 `status` 会漏掉全部站点级失败。发布后终态监控必须用 `sites` 命令（见 §3），不要只看 `logs`。平台二审回填 `sitePublishStatusList` 是**异步**的——刚提交后查可能为空，需等几分钟再查。
 
@@ -112,6 +120,18 @@ python3 $SK items --size 100 --out ./erp_data
 # 或只查本次清单的货源ID是否在采集箱
 python3 $SK items --ids 932606971652,927948469867 --out ./erp_data
 
+# Step4.2 图集完整性巡检（只读，2026-11-16 新增）：查"静默少图" / 首图漂移 / 描述图为空 / 白底图缺失
+#   为什么必须自建基线：picUrl 与 itemImgs[0] 在 231/231 条上恒等，拿 picUrl 当"源首图"永远比不出差异；
+#   第三方「整图过滤」(如妙手 AI 采集优化)命中后是静默丢图，无提示、无序号区分，只能靠采集前后快照对比
+#   用法一：采集完成后立刻记基线（写 <out>/img_baseline.json，返回快照 CSV）
+python3 $SK imgcheck --ids 932606971652 --snapshot --out ./erp_data
+#   用法二：铺货前比对（无基线项标 NO_BASELINE；少图/首图变更标 FAIL/SUSPECT，有 FAIL 退出码 1）
+python3 $SK imgcheck --ids 932606971652,927948469867 --out ./erp_data
+#   全量巡检（231 条约 10 分钟，逐条 2.5s 间隔；queryDetailByNumIid 限流比列表接口严）
+python3 $SK imgcheck --out ./erp_data
+#   检查项：图集<3张=FAIL / 描述图=0=FAIL / 少于基线张数=FAIL(疑似过滤) / 首图变=SUSPECT / 图集<5张=WARN
+#   白底图(whiteBgImageList)仅统计不告警：2026-11-16 实测 231/231 全空，该字段从未被填充
+
 # Step4.5 发布记录去重：拉最近 3-6 个月全部已提交货源ID（任意状态），与候选清单比对
 python3 $SK logs --months 3 --out ./erp_data
 # 或只查本次候选清单是否已提交过
@@ -128,6 +148,9 @@ python3 $SK logs --months 1 --advice --out ./erp_data
 python3 $SK sites --months 1 --ids 932606971652,927948469867 --out ./erp_data
 #   输出：有失败站点的商品数 + 失败站点总数 + 失败原因归类（规格选项名称重复 / 标题翻译失败 等）
 #   注意：sitePublishStatusList 异步回填，刚提交后查可能为空，等几分钟再查才是终态
+#   注意：同一货源有新旧任务时本命令会混合；重发验收改用：
+python3 scripts/verify_publish.py --ids 932606971652 --start "2026-11-13 00:00:00" --out ./erp_data
+#   有 货源ID→新platformItemId 映射时加 --platform-map，避免旧任务失败污染新品结论
 
 # Step5 铺货提交（写操作）：采集箱商品 → 轻出海商户店（接口直连，自动选首个商户店）
 python3 $SK distribute --ids 932606971652,927948469867 --out ./erp_data
@@ -157,7 +180,7 @@ python3 scripts/clean_title.py clean-all --size 100 --out ./erp_data # 批量扫
 - 自动完成「items 按货源ID取 numIid → shops 取首个轻出海商户店 → 构造 distribItemVos → 每批4个串行提交 batchPublish」；
 - 默认目标 = 首个有效轻出海商户店（与浏览器弹窗默认一致）；`--shop` 可指定，非商户店会警告但允许（风险自负）；
 - 清单里不在采集箱的货源ID会直接报错退出（先 collect 再 distribute）；
-- 提交即真实进入发布队列（异步终态），用 logs 查结果——**失败原因也随 logs 返回**（如"规格之间价格比例不能大于7倍"）。
+- 返回 success 仅表示请求被接受；必须用 logs 验证出现新 taskId/platformItemId，再用 verify_publish 查逐站结果。
 
 **logs 命令内置行为**：
 - 按月循环拉取（`--months N`），窗口间自动留 ≥1s 间隔；
@@ -180,14 +203,16 @@ python3 scripts/clean_title.py clean-all --size 100 --out ./erp_data # 批量扫
 10. **铺货提交用 numIid 不是货源ID**：`batchPublish` 的 `distribItemVos[].itemId` 必须是采集箱商品的 `numIid`（ERP内部ID，17位长），传货源ID（platNumIid，12位）会导致找不到商品；客户端 distribute 内部自动从 items 接口映射。
 11. **铺货目标必须是轻出海商户店**：`targetSellerId` 传普通站点授权店（无 `shopType=SHOPEE_MERCHANT`）虽能提交成功，但目标店铺不参与轻出海铺货，任务不会正常发布；弹窗只显示商户店，客户端默认也只选商户店。
 12. **每批 ≤4 个 + 串行**：前端每批4个并发提交；客户端改为串行分批，避免 707 限流。批量铺货（>4个）会自动分批，勿手拆。
-13. **distribute 是写操作且不可撤回**：提交即创建发布任务（会真实占用发布额度 137/6000）。只对已通过 Step4.5 去重、确认要铺的清单执行；失败原因通过 logs 回查（多为商品本身问题，如 SKU 价差>7倍、类目不符），不是接口问题。
+13. **distribute 是写操作且不可撤回**：可能真实占用发布额度，但 success 不等于已创建任务。只对已通过去重和 guard 的清单执行；提交后查新 taskId/platformItemId。曾发布过的同一采集箱身份可能被静默去重，禁止靠重复提交试结果。
 14. **`success` 也可能带"目标平台店铺商品编码已存在 已自动填充源商品ID为商品编码"附注**：这是 ERP 检测到编码占位后自动填充复用，**不是失败**，按 success 计。真正失败的是带"1、此资料编码在此卖家内已存在,请修改后再提交"前缀的双重冲突记录。
-15. **"此资料编码在此卖家内已存在"（重铺撞残留，2026-10 实测）**：同一商品多次铺货（含失败）后 Shopee 侧已占位该编码。处理：先查该货源ID历史 logs 是否有 success（有则已上架不用再铺）；仅残留则用 `updateErpItemByNumIid` 改 `erpCode` 加后缀（`<offerId>-2/-3`）轮换后再 distribute；**每个新编码提交失败也会再次占位，轮换不能无限**，最终需在 Shopee 轻出海后台清理残留。同一批次务必先修完结构（repair_erp_item.py）再换码，避免结构好了但码已被上次失败占用。
+15. **“资料编码已存在”与“静默去重”是两类问题**：前者可按日志历史决定是否给 erpCode 加 `-2/-3` 后缀，且每个失败新编码也可能占位，不能无限轮换；后者表现为 success 回包但没有新任务，换 erpCode/API/UI/下架旧品均无效，须走 `republish-fresh.md`：删除公共采集箱旧身份→重采取得新 numIid→完整修复→guard→提交。
 16. **collect 后 SKU=0 的品要换款**：详情接口 `skus=[]` 的单规格款提交必报"商品规格属性不能为空"；采集后先验证 SKU>0 再铺货（有属性 SKU ≥1 即可，如"静电除尘干巾-100片"单 SKU 可过）。
 17. **queryDetailByNumIid 连续调用限流（2026-10-29 实测）**：同进程内连续两次 queryDetail（如 clean_title.py 先 query 算标题、update 里又 query 拉 dto）即使间隔 1s，后端也可能返回空 data（非 707，是静默空响应）。**对策**：①复用已拉到的 dto 传给 update，不重复 query；②批量模式间隔 ≥2s；③update 失败自动等 3s 重试 1 次；④仍失败则用 `update_erp_item.py update` 独立进程跑（无连续调用包袱）。
-18. **改 ERP 采集箱标题 ≠ 改 Shopee 线上标题（2026-10-29 实测）**：`updateErpItemByNumIid` 只改采集箱内的货源标题，已发布到 Shopee 站点的线上商品标题不会自动同步。distribute 是"创建新发布任务"不是"更新已有商品"。已发布商品要改线上标题：①在 Shopee 轻出海后台手动编辑（推荐，出单品再改）；②换 erpCode 后缀重新铺货（创建新商品，旧品仍在，会重复，不推荐）。新铺货商品从采集箱取标题，所以 Step4.6 清洗保证的是"新上架的品标题干净"。
+18. **改 ERP 采集箱标题 ≠ 改 Shopee 线上标题**：`updateErpItemByNumIid` 只改采集箱，distribute 创建新任务而非更新已有商品。已发布商品优先在 Shopee 后台编辑；若确需重发，走 `republish-fresh.md` 的删除重采流程，不用 erpCode 后缀制造重复 listing。
 19. **顶层 status=success ≠ 各站点成功（2026-11-04 实测，头号盲点）**：轻出海把商品分发到 7 站（BR/MX/MY/PH/TH/TW/VN），每站独立二审。站点失败**只**在 `sitePublishStatusList` 里（顶层 `status` 仍 success、`errorMessage` 仍空）。只看 `logs` 顶层会漏掉全部站点级失败——必须用 `sites` 命令查真实逐站状态。常见两类站点失败：①**规格选项名称重复**（多规格品推 BR/MX/PH/VN，葡/西/越语校验最严，变体名去重失败）→ 编辑采集箱把规格名改唯一后重提该站点；②**VN Name translate failed**（标题翻译服务瞬时失败，多为长堆词标题）→ 重试该站点，或缩短/简化 VN 标题。
 20. **sitePublishStatusList 异步回填**：发布任务提交后，平台二审+回填站点状态有延迟（实测数分钟）。刚提交立即查 `sites` 可能全空/全 SUCCESS，等 5–10 分钟再查才是终态；别在提交后立刻下"全成功"结论。
+21. **重发验收不能按货源ID直接汇总**：同一货源可同时返回新旧 taskId/platformItemId，旧失败会污染新品结论。用 `verify_publish.py --start <本次开始时间>`，最好再传 `--platform-map` 精确锁定新品。
+22. **固定输出文件会覆盖**：`sites_*`、`distribute_result.*`、`prepublish_guard_report.json` 都是通用名。重发用 `recollect_republish.py` 的独立 run 目录和逐品 guard 报告；验收用 `verify_publish.py` 的时间戳目录。
 
 ## 5. 回退
 

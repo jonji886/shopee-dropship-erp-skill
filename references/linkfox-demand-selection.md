@@ -1,9 +1,9 @@
-# LinkFox 需求侧选品（A在前模式）
+# LinkFox 需求侧选品（默认模式B）
 
 ## 定位
-本模式是 `shopee-light-listing` 的**候选发现上游**之一（与"遨虾榜单"互斥二选一）。用 LinkFox MCP 直拉 **Shopee 真实在售 listing**（含 `sold` 前30天销量、`payment` 前30天销售额、`rating`/`ratings` 评价、`price`、`categoryStructure`、`imageUrl`、`shopeeUrl`），以**真实需求侧数据**替代遨虾的供给侧榜单，作为 Step2（1688 供给匹配）的候选源。
+本模式是 `shopee-light-listing` 的**默认候选发现上游**（与"遨虾榜单"回退模式互斥二选一）。用 LinkFox MCP 直拉 **Shopee 真实在售 listing**（含 `sold` 前30天销量、`payment` 前30天销售额、`rating`/`ratings` 评价、`price`、`categoryStructure`、`imageUrl`、`shopeeUrl`），以**真实需求侧数据**替代遨虾的供给侧榜单，作为 Step2（1688 供给匹配）的候选源。
 
-**为什么用 A在前**：`selection-rules.md` 第 7.4 节自陈"下游 Shopee 实时需求数据本链路口径没有"，长期用知虾/海鹰 CSV 关键词白名单代理需求。而 LinkFox 的 `sourceTool` 即"友鹰数据"，返回的是**逐商品真实 Shopee listing 级 sold/payment/rating**，正好补上这块缺口，且比关键词白名单更贴近"这个品在 Shopee 真有人买"。
+**为什么设为默认**：`selection-rules.md` 第 7.4 节自陈"下游 Shopee 实时需求数据本链路口径没有"，长期用知虾/海鹰 CSV 关键词白名单代理需求。而 LinkFox 的 `sourceTool` 即"友鹰数据"，返回的是**逐商品真实 Shopee listing 级 sold/payment/rating**，正好补上这块缺口，且比关键词白名单更贴近"这个品在 Shopee 真有人买"。
 
 ## 前置
 - LinkFox 连接器已连接（当前状态：connected）。未连接时按「LinkFox Shopee选品」Skill 引导安装授权；**禁止 curl/urllib 等直连工具网关，MCP 缺失禁止静默 HTTP fallback**。
@@ -32,7 +32,7 @@ LinkFox 覆盖 11 个 Shopee 站点；**Shopee 轻出海实际开放站点（平
 
 ## 预算治理（解决"全自动 vs LinkFox 计费纪律"冲突）
 「LinkFox Shopee选品」Skill 规定：列表转详情需用户确认第二次收费调用；不得自动换词/换站/放宽/翻页/重试。而本 Skill 下游是"AI 全自动不停下问人"。两者冲突，解法：**任务级预算授权**。
-- 进入模式B 前，用户一次性声明 `LF_BUDGET`：如"MY、PH 各 1 次 list（keyword=白名单词），不调 detail"。该授权即视为对列表调用的预先确认。
+- 用户声明 `LF_BUDGET` 时按其执行（如"MY、PH 各 1 次 list（keyword=白名单词），不调 detail"）；未声明时用默认预算（目标站各 1 次 list、不调 detail），开工时告知一次即视为对列表调用的预先确认。
 - 在预算内，Agent 自动执行，不逐次确认；预算外（如要加 detail、加站、换词）必须停下一步确认。
 - 列表返回空/报错：**立即停止并报告**，不自动换词/放宽/翻页/重试（遵守 LinkFox 纪律）。
 - `shopee/product/detail` 任何调用都需单独确认，且每次只接一个链接。

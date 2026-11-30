@@ -85,7 +85,7 @@ Step2 默认用接口 `search`（关键词）/`search-image`（图搜）取候�
 2. **资格线**：`compositeScore` ≥ 4.0；月销 `monthSold` 高者优先；源头工厂/现货优先；起订量 `beginQuantity` 低优先。
 3. **价格合理**：同款最低价若明显偏离品类区间，不选。**起批价 < 2.0元的offer直接跳过**（跨境物流不经济，第二节已过滤，此处兜底）。
 4. **SKU复杂度预检（防"规格价差>7倍"失败）**：选offer前先判断该货源是否单规格或少规格。标题里若出现多尺寸组合词（"多规格/尺寸可选/宽×长/直径×长度/加厚款/标准款"等）、或起批价极低（<0.1元）但商品常识最高价会很高（卷材、管材、大尺寸件），说明SKU跨度大，直接换offer，不要选。优先选：单规格、规格数≤5个、价格区间窄的offer。
-5. **图集干净度（2026-11-19 图片语言策略新增）**：判定复用 `scripts/img_grade.py`（本地 OCR 四级 A/B/C/D，零成本）。规则分两档：**① 同等条件 tiebreaker**——价差<10%、月销同级时，主图 A/B 级（无字/白底）offer 优先于 C/D 级；**② 主图 D 级（含中文）在同关键词有明显干净替代时不选**（换货源 0 成本，修图 0.025-0.2 元/张）。注意：干净度是未证实的二级因子（H1），**不得为它牺牲价格/月销/起订量等一阶因子**；漏网的 D 级主图由 prepublish_guard `pic_cn_text` 硬拦兜底。
+5. **图集干净度 = 选源硬闸（2026-11-19 策略，2026-11-26 P0-1 前移硬化）**：判定复用 `scripts/img_grade.py`（本地 OCR 四级 A/B/C/D，零成本）；Step2 候选定稿前先批量打标（`img_grade.py urls --file <候选清单>`，落 img_grade_url.json）。**主图 D 级（含中文）= 不选**，与价格/月销无关——因为 prepublish_guard 的 pic_cn_text FAIL 意味着 D 级根本发不出去，带着它进 collect 是 100% 白走采集→对账→guard 段；换源出路 0 成本：① 同关键词换干净 offer；② 从该 offer 图集另挑 A/B 级图（1688 拼图/脏图周边几乎都挂单品图，选图问题非 P 图问题）；③ 仅 Hero 品允许 aidge 修复+erp_upload 转存（见 SKILL.md Hero 修图 SOP），select_gate `--no-img-gate` 放行须 note 写明。C 级仍为 tiebreaker：同等条件 A/B 优先。
 6. **自动取最优**：在合格候选里按月销降序、评分、价格综合打分（叠加第5条 tiebreaker），自动选 1 个；无合格候选则跳过该榜单品并记录原因，不强行发。
 7. 记录标准URL：`https://detail.1688.com/offer/<offerId>.html`。
 
@@ -255,16 +255,57 @@ Step2 默认用接口 `search`（关键词）/`search-image`（图搜）取候�
   1. **Shopee 官方「商业洞察」**（100% 官方同源、免费、可导出 TOP500 热搜词 Excel）——最权威，有就优先用；
   2. **知虾（Zhixia / 萌啦科技）**——第三方中行业认可度最高、接入 Shopee 官方 Open API、T+1 更新、蓝海词 / 供需比方法论最成熟；**自 2026-11 起定为第三方需求信号主源**；
   3. **海鹰数据**——免费档可用（网页版免登录查词），但靠分布式爬虫、非官方认证，数据权威性与稳定性弱一档；**仅作交叉校验 / 免费补充，不作主源**。
-  4. **LinkFox（友鹰数据 via MCP，`youying/shopee/getProductInfos`）**——**唯一能返回逐商品真实 Shopee listing 级 `sold`/`payment`/`rating` 的源**，直接补上"下游 Shopee 实时需求数据本链路口径没有"的缺口；在「A在前」模式下它既是需求信号源、也是候选发现源（替代遨虾榜单）。积分计费，需任务级预算授权；列表 `sold` 为档位化数字、`stock` 不可靠，详见 `references/linkfox-demand-selection.md`。
+  4. **LinkFox（友鹰数据 via MCP，`youying/shopee/getProductInfos`）**——**唯一能返回逐商品真实 Shopee listing 级 `sold`/`payment`/`rating` 的源**，直接补上"下游 Shopee 实时需求数据本链路口径没有"的缺口；在默认（模式B）下它既是需求信号源、也是候选发现源（遨虾榜单降级为免费回退）。积分计费，需任务级预算授权；列表 `sold` 为档位化数字、`stock` 不可靠，详见 `references/linkfox-demand-selection.md`。
   > 前三者均不爬 Shopee 前台（直连已被墙，返回空壳）；走正规导出或官方接口。LinkFox 的友鹰数据经由 MCP 网关返回，Agent 不直连 Shopee 前台。
 - **外部数据接入规范（把"软门槛"升级为"硬门槛"）**：在 `demand_data/` 放入官方词表或第三方导出 CSV（**文件名带源前缀便于溯源**：`official_*.csv` / `zhixia_*.csv` / `haiying_*.csv`），运行 `python3 scripts/demand_filter.py` 生成 `demand_data/whitelist.json`，**第二节 Step1 硬门槛即以其为优先过滤依据**（命中 whitelist 的候选才保留，其余淘汰）：
   - 来源与导出路径（按优先级）：
     - **官方免费**：Shopee 卖家中心「商业洞察」导出 TOP500 热搜词 Excel；Shopee 大学「市场周报」(seller.shopee.cn/edu，官方 PDF，每周一 9 大站点热搜词 / 涨幅类目)。
     - **知虾（主源）**：① 蓝海词「查潜力蓝海词」(`/workbench/blue-ocean/blue-ocean-words`) 含 关键词 / 搜索量 / 商品数 / 蓝海指数，**需资金金版 / 旗舰版 / 企业版年度会员**（免费档被付费墙挡，已实测）；② 免费档可用 `热销词 / 飙升热词 / 热销新词`（`/workbench/hot-search-word/*`）列表页带「导出」按钮，导出 CSV 含 搜索指数 / 蓝海指数 / 商品数 等列。导出落 `demand_data/zhixia_*.csv`。
     - **海鹰（补充）**：网页版完全免费，200 条/次导出；导出 `关键词,站点,搜索量,商品数` 格式 `demand_filter.py` 自动算蓝海值。落 `demand_data/haiying_*.csv`。
-    - **LinkFox（A在前模式，实时 listing 级）**：Agent 调用 LinkFox MCP `youying/shopee/getProductInfos`（station/keyword/soldMin/orderBy），把返回 JSON 存 `demand_data/linkfox_<site>_<kw>.json`，运行 `python3 scripts/linkfox_demand.py` 过滤红线 + 真实需求打分 → `lf_candidates.json` → 喂 Step2。无需 CSV、无需知虾会员；但为积分计费，且只取前 1–2 页（遵守不翻页纪律）。可与 `whitelist.json` 叠加做类目闸门。
+    - **LinkFox（默认模式B，实时 listing 级）**：Agent 调用 LinkFox MCP `youying/shopee/getProductInfos`（station/keyword/soldMin/orderBy），把返回 JSON 存 `demand_data/linkfox_<site>_<kw>.json`，运行 `python3 scripts/linkfox_demand.py` 过滤红线 + 真实需求打分 → `lf_candidates.json` → 喂 Step2。无需 CSV、无需知虾会员；但为积分计费，且只取前 1–2 页（遵守不翻页纪律）。可与 `whitelist.json` 叠加做类目闸门。
     - **站外验证**：Google Trends 免费，确认节日 / 事件热度。
   - CSV 列规范（`demand_filter.py` 自动识别，中英文键名均可）：类目级 `category, site, gmv_share_pct / product_count_pct`；关键词级 `keyword, site, search_volume / 搜索量 / 搜索指数`（数值，阈值筛）或 `keyword, site, blueocean_tier / 蓝海指数`（高 / 中高 / 数值 ≥ 0.5，直接入白名单）。
   - 阈值（命令行可调）：关键词 `search_volume ≥ 5000` 且增长非负入白名单；蓝海指数 `≥ 0.5` 入白名单；类目占比 `≥ 8%` 入白名单。
 - **本 Skill 当前已落地的需求数据（2026-11）**：`2026_sea_baseline.csv` 已含 **知虾** 2026-06 越南蓝海词（iPhone / 假发 / 蓝牙耳机 / 连衣裙 / 风扇等 12 词，蓝海等级入白名单）+ 泰国类目产品数占比（居家 16.65% / 女装 12.47% / 美妆 10.41%）；`haiying_MY_keywords.csv` 为海鹰免费档马来西亚 phone case(68633) / earbuds(40342) 实测搜索量，作补充。要拿到更完整的知虾逐关键词蓝海数据，需知虾会员导出或免费档「热销词/飙升热词」导出 CSV 丢入 `demand_data/zhixia_*.csv` 重跑脚本。
 - **实战缺口补救（2026-11）**：无 `whitelist.json` 时默认守高需求类目（女装/美妆/手机配件/配饰/轻小家居），不铺长尾日用品（门封条/工牌/OPP袋/宠物小件等）。生成 whitelist 后硬门槛自动接管。
+
+## 八、产能分层与官方考核对齐（2026-11-19 新增）
+
+### 8.1 产能分层（Hero / 长尾，长尾为默认）
+
+依据：官方新卖家激励任务三要求"成功发布 500 个商品"；官方三个爆单案例全部靠款数（单品上架 3-4 分钟/款、先 100 款试水、2000+ SKU 选品即测款）。标题改写/图片修复是 hygiene 杠杆（防下架），必须全量；growth 杠杆是款数×结算价竞争力，边际投入只给数据证明的品。
+
+| 档位 | 每批占比 | 必走 | 明确跳过 | 升档资格（数据说话） |
+|---|---|---|---|---|
+| 长尾（默认） | 80-90% | clean_title + title_compliance 硬闸 + **img_grade D 级在 Step2 选源期即禁（select_gate img_cn FAIL，2026-11-26 前移）** + fix_stock + prepublish_guard | Step4.7 LLM 三件套、aidge 修图（修图仅 Hero）、单品级 market_scan/settlement_grade | T+7 曝光≥100 且（有点击或加购）；或 T+20 有成交；或用户点名 |
+| Hero | 10-20% | 全流程含 Step4.7 三件套 + aidge + settlement_grade 调价体检 | — | 已在档内，按 T+20 判定继续/淘汰 |
+
+- 长尾档节奏锚点：≤3 分钟/款（官方工厂案例口径）；批次目标按官方 500 档倒排。
+- **店铺在售 <100 款时只铺不杀**（官方任务五最低档门槛 100 款；低于此数 kill 判定无意义）；≥100 后才按 kill 阈值清理。
+
+### 8.2 官方新卖家激励 KPI 对齐（2026-09-01 ~ 2026-12-31，Shopee 官方公众号）
+
+| 任务 | 官方要求 | 本 Skill 对应环节 |
+|---|---|---|
+| 一 优质店铺 | 问卷提供国内店铺链接（粉丝>2万或累销>10万） | 铺货范围外（入驻侧） |
+| 二 商品迁移 | 至少上新 90% 产品，**且轻出海结算价不高于国内前台到手价** | **8.3 结算价竞争力闸** |
+| 三 商品上新 | 成功发布 **500 个商品** | 产能分层（8.1）+ Step3-5 |
+| 四 实名/钱包 | Shopee 实名认证 + 轻出海钱包绑定 | 铺货范围外（入驻侧） |
+| 五 履约与出单 | 商品数≥100、**预售占比<10%**、30天未完成率≤3%、30天累计订单>5单 | backflow stats KPI 口径 + **履约为 Skill 范围外缺口（见 8.4）** |
+
+- 任务一~四需入驻后 14 个自然日内完成，任务五 30 天考核；激励最高 600 元。
+- KPI 口径说明：预售占比/未完成率无接口，从 Shopee 轻出海卖家后台人工抄录，由 backflow stats 落列。
+
+### 8.3 结算价竞争力闸（select_gate 硬化，官方任务二口径）
+
+- 结算价 = 来源价 × 1.3 + 5（ERP 模板现行值；模板变更须同步改 select_gate 常量）。
+- **闸门 A（官方口径）**：已知 `domestic_front_price`（国内前台到手价）时，PASS 需 `结算价 ≤ domestic_front_price`。官方任务二原文即此判据。
+- **闸门 B（管线代理口径，A 缺数据时用）**：`结算价 + 8 ≤ opp_rmb_price`（站内同款中位价换算人民币，Step2 match 数据的 `oppRmbPrice`）。**+8 元为自设假设**（覆盖国际物流+本地配送+平台佣金+平台利润，见第四节），非平台公开值，报告须标注。
+- 两闸数据全缺 → 判 BLOCK（默认淘汰），`--no-price-gate` 跳过必须在 note 写明理由。
+- 列规范（select_gate 候选 CSV）：`priceLow`/`priceHigh` 照旧算结算价；可选列 `domestic_front_price`、`opp_rmb_price`（有则用，单位人民币）。
+- FAIL 处置：换更低价货源（同款 1688 多 offer）优先于硬调 ERP 模板。
+
+### 8.4 范围外缺口声明
+
+- 出单后履约（30 天未完成率≤3%、贴单发转运仓时效）不在本 Skill 覆盖内——轻出海卖家需自管国内段发货；官方转运仓：济南/义乌/泉州/东莞（Shopee 官方 edu）。
+- `fix_stock` 写 9999 是否会被平台判"预售"未知（官方任务五要求预售占比<10%）；上架后须在后台抽查预售标记，实测后回填本节。
