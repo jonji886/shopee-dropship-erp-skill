@@ -41,22 +41,18 @@ import urllib.request
 import urllib.error
 
 BASE = "https://erp.kuaidizs.cn"
-TOKEN_FILE = os.path.join(os.path.dirname(__file__), "erp_token.txt")
-SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
+
+# 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth（env→secrets→legacy 统一优先级）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token, TokenError  # noqa: E402
 
 
 def load_token():
-    env = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
-    if env:
-        return env.strip()
-    if os.path.exists(SECRETS_FILE):
-        with open(SECRETS_FILE, encoding="utf-8") as f:
-            return f.read().strip()
-    if os.path.exists(TOKEN_FILE):
-        with open(TOKEN_FILE, encoding="utf-8") as f:
-            return f.read().strip()
-    print("ERROR: 找不到token，请先运行 erp_api_client.py token set --token <JWT>", file=sys.stderr)
-    sys.exit(1)
+    try:
+        return get_token()
+    except TokenError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 def api_post(path, body, token):

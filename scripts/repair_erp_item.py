@@ -1,48 +1,50 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-采集箱商品规格修复（实验）：query 全量 DTO → 修改 skus.skuAttributesList 结构 → update 提交 → 回读。
-模式：
-  single_tier  只保留第一个属性（pid=1236 规格型号优先），其余层删除 → Shopee 侧单层规格
-  fill_pic     保留结构，但为缺图的属性补 skuPicUrl（用商品主图）→ 解决"映像编号错误"
+repair_erp_item.py — 采集箱商品结构修复（2026-11-30 企业级改造 Phase 2 加固版）
+
+模式与旧版一致：single_tier / fill_pic / price_cap / fix_imgs / unify_pic
+（旧版逐 mode 行为与风险审计结论见 docs/CODE_AUDIT.md 第 5 节）。
+
+新增安全约束（任务书 4.1-4.5）：
+  --dry-run      拉详情→跑修复→输出拟修改字段/前后差异/风险等级/验证结果，**不调写接口**
+  风险分级       fill_pic=A 低风险；fix_imgs/title=B 中风险；
+                 single_tier/price_cap/unify_pic=C 高风险——默认拒绝，须 --approve 人工确认
+  修复前快照     原始 DTO 落 erp_data/repair_snapshots/（剔除认证字段，不覆盖历史）
+  repair_diff    拟修改字段 diff 落 <out>/repair_diff_<numIid>_<时间>.json
+  修复后验证     独立业务校验（validate_repair），API success ≠ 修复成功；
+                 验证不通过 → 非零退出并提示回滚路径（快照在手，update 回写快照可恢复）
+
 用法：
-  python3 repair_erp_item.py --num-iid <ID> --erp-code <code> --mode single_tier|fill_pic [--keep-title <原标题>]
+  python3 repair_erp_item.py --num-iid <ID> --erp-code <code> --mode fix_imgs --dry-run
+  python3 repair_erp_item.py --num-iid <ID> --erp-code <code> --mode single_tier --approve
+退出码：0=成功且验证通过；1=验证失败/写失败；2=风险拦截未批准；3=数据拉取失败
 """
 import json, os, sys, time, urllib.request
 
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
-SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 BASE = "https://erp.kuaidizs.cn"
-_last = [0.0]
+
+# 2026-11-30 企业级改造 Phase 1：token/请求收口（写接口超时不重放）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token  # noqa: E402
+from erp_client import get_default_client, make_erp_post  # noqa: E402
+from repair_safety import (RISK_LEVELS, repair_plan, validate_repair, risk_gate,  # noqa: E402
+                           make_snapshot, save_snapshot)
 
 
 def _token():
-    value = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
-    if value:
-        return value.strip()
-    if os.path.exists(SECRETS_FILE):
-        return open(SECRETS_FILE, encoding="utf-8").read().strip()
-    if os.path.exists(TOKEN_FILE):
-        return open(TOKEN_FILE, encoding="utf-8").read().strip()
-    sys.exit("[repair] 找不到 token：设置 ERP_QNQUERYSTRING/ERP_TOKEN 或先登录")
+    return get_token()
 
 
-# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）
-from erp_http import make_post  # noqa: E402
-post = make_post(_token, min_interval=1.2, retries=3)
+post = make_erp_post(get_default_client(min_interval=1.2))
 
 def query_detail(num_iid):
     st, resp = post("/item/center/queryDetailByNumIid", {"numIid": num_iid})
     if st != 200 or not (resp.get("data") or {}):
-        print(f"[warn] queryDetail {num_iid}: {resp}", file=sys.stderr)
+        print(f"[warn] queryDetail {num_iid}: {json.dumps(resp, ensure_ascii=False)[:200]}",
+              file=sys.stderr)
         return None
     return resp["data"]
-
-def _price(x):
-    try:
-        return float(x)
-    except (TypeError, ValueError):
-        return None
 
 
 def _jpeg_size(data):
@@ -77,138 +79,89 @@ def _img_ratio(url):
     return None
 
 
-def repair(num_iid, erp_code, mode, keep_title=None):
-    dto = query_detail(num_iid)
+def _get_dto(num_iid):
+    """queryDetail 返回体既可能是 DTO 本身也可能包了一层 erpItemUpdateDTO。"""
+    d = query_detail(num_iid)
+    if not d:
+        return None
+    return d.get("erpItemUpdateDTO") or d
+
+
+def repair(num_iid, erp_code, mode, keep_title=None, dry_run=False,
+           approve=False, out_dir="erp_data"):
+    """带安全约束的修复主流程。返回 (ok, msg, report)。"""
+    report = {"num_iid": str(num_iid), "erp_code": erp_code, "repair_mode": mode,
+              "risk_level": RISK_LEVELS.get(mode, "medium"), "dry_run": dry_run,
+              "approved": approve, "changes": [], "validation": None,
+              "snapshot": None, "submitted": False}
+
+    allowed, gate_msg = risk_gate(mode, approve or dry_run)
+    report["gate"] = gate_msg
+    if not allowed:
+        return False, f"高风险拦截：{gate_msg}", report  # 调用方按退出码 2 处理
+    # dry-run 对 C 类放行只算 diff（不写），但明确标注仍需审批
+    if dry_run and report["risk_level"] == "high":
+        report["requires_approval"] = True
+
+    dto = _get_dto(num_iid)
     if dto is None:
-        return False, "详情拉取失败"
-    if keep_title:
-        dto["title"] = keep_title
-    main_pic = (dto.get("picUrl") or (dto.get("itemImgs") or [""])[0] if dto.get("itemImgs") else "")
-    if isinstance(main_pic, dict):
-        main_pic = main_pic.get("url") or main_pic.get("src") or ""
-    skus = dto.get("skus") or []
-    changed = 0
-    if mode == "fix_imgs":
-        # 删除宽高比超限（<0.5 或 >32）的图（Shopee 校验"图像比率极其有限"）
-        removed = 0
-        for field in ("itemImgs", "descImageList"):
-            lst = dto.get(field) or []
-            keep = []
-            for it in lst:
-                url = it if isinstance(it, str) else (it.get("url") or "")
-                ratio = _img_ratio(url)
-                if ratio is not None and not (0.5 <= ratio <= 32):
-                    removed += 1
-                    continue
-                keep.append(it)
-            dto[field] = keep
-        changed = removed
-    if mode == "price_cap":
-        # 删除极端价格 SKU，把 最高/最低 ≤ 3 倍 压进官方全托管规范（保留尽量多主销规格）
-        prices = [_price(s.get("price")) for s in skus]
-        valid = [p for p in prices if p is not None]
-        if valid:
-            ratio = max(valid) / min(valid) if min(valid) > 0 else 1
-            while ratio > 3.0 and len(skus) > 1:
-                ps = [_price(s.get("price")) for s in skus]
-                vp = [p for p in ps if p is not None]
-                if not vp or min(vp) <= 0:
-                    break
-                mid = sum(vp) / len(vp)
-                # 删偏离中位更远的一端（高价或低价）
-                hi = max(vp)
-                lo = min(vp)
-                drop_hi = (hi - mid) >= (mid - lo)
-                target_price = hi if drop_hi else lo
-                idx = next((i for i, s in enumerate(skus) if _price(s.get("price")) == target_price), None)
-                if idx is None:
-                    break
-                del skus[idx]
-                ps = [_price(s.get("price")) for s in skus]
-                vp = [p for p in ps if p is not None]
-                if not vp or min(vp) <= 0:
-                    break
-                ratio = max(vp) / min(vp)
-                changed += 1
-        # 同步清理 skuPropertyList 中不再被引用的 valueId
-        kept_vids = set()
-        for s in skus:
-            for a in (s.get("skuAttributesList") or []):
-                if a.get("vid"):
-                    kept_vids.add(str(a["vid"]))
-        spl = dto.get("skuPropertyList") or []
-        for prop in spl:
-            vals = prop.get("propertyValueInfoList") or []
-            prop["propertyValueInfoList"] = [v for v in vals if not v.get("valueId") or str(v["valueId"]) in kept_vids]
-    else:
-        for s in skus:
-            attrs = s.get("skuAttributesList") or []
-            if not attrs:
-                continue
-            if mode == "single_tier":
-                # 保留第一个属性（优先 pid=1236 规格型号），删除其余层
-                keep = [a for a in attrs if str(a.get("pid")) == "1236"]
-                if not keep:
-                    keep = [attrs[0]]
-                s["skuAttributesList"] = keep
-                changed += 1
-            elif mode == "fill_pic":
-                for a in attrs:
-                    if not a.get("skuPicUrl") and main_pic:
-                        a["skuPicUrl"] = main_pic
-                        changed += 1
-        if mode == "single_tier":
-            # 同步清理 skuPropertyList：只保留 skus 仍在引用的 valueId；空 property 删除
-            kept_vids = set()
-            kept_pids = set()
-            for s in skus:
-                for a in (s.get("skuAttributesList") or []):
-                    if a.get("vid"):
-                        kept_vids.add(str(a["vid"]))
-                    if a.get("pid"):
-                        kept_pids.add(str(a["pid"]))
-            spl = dto.get("skuPropertyList") or []
-            new_spl = []
-            for prop in spl:
-                vals = prop.get("propertyValueInfoList") or []
-                new_vals = [v for v in vals if not v.get("valueId") or str(v["valueId"]) in kept_vids]
-                if new_vals and (not prop.get("propertyId") or str(prop["propertyId"]) in kept_pids):
-                    prop["propertyValueInfoList"] = new_vals
-                    new_spl.append(prop)
-            dto["skuPropertyList"] = new_spl
-        elif mode == "unify_pic":
-            # 变体图统一为主图1（Shopee 要求 tier 选项图必须来自商品图集；
-            # 1688 规格图不在主图集时触发"映像编号不等于选项编号/变体选项重复"）
-            main_pic = None
-            imgs = dto.get("itemImgs") or []
-            if imgs:
-                main_pic = imgs[0] if isinstance(imgs[0], str) else (imgs[0].get("url") or "")
-            if main_pic:
-                for s in skus:
-                    if s.get("picUrl") != main_pic:
-                        s["picUrl"] = main_pic
-                        changed += 1
-                    for a in (s.get("skuAttributesList") or []):
-                        if a.get("skuPicUrl") != main_pic:
-                            a["skuPicUrl"] = main_pic
-                            changed += 1
-                for prop in (dto.get("skuPropertyList") or []):
-                    for v in (prop.get("propertyValueInfoList") or []):
-                        # 注意：必须覆盖"本来没有 url"的选项（1688 常缺个别颜色的图），
-                        # 否则选项图数仍少于选项数，Shopee 报"图片数量不等于选项数量"。
-                        if v.get("url") != main_pic:
-                            v["url"] = main_pic
-                            changed += 1
+        return False, "详情拉取失败", report
+    before = json.loads(json.dumps(dto, ensure_ascii=False))  # 独立副本供验证对比
+
+    new_dto, changes, notes = repair_plan(mode, dto, img_ratio_fn=_img_ratio,
+                                          keep_title=keep_title)
+    report["changes"] = changes
+    report["notes"] = notes
+    if not changes and mode != "fill_pic":
+        return True, f"无需修改（{'；'.join(notes) or 'diff 为空'}）", report
+
+    snap, _digest = make_snapshot(num_iid, mode, before,
+                                  reason=f"repair {mode} ({'dry-run' if dry_run else 'apply'})")
+    snap_path = save_snapshot(snap, out_dir)
+    report["snapshot"] = snap_path
+
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    diff_path = os.path.join(out_dir, f"repair_diff_{num_iid}_{ts}.json")
+    diff = {"item_id": str(num_iid), "offer_id": erp_code, "repair_mode": mode,
+            "risk_level": report["risk_level"], "dry_run": dry_run,
+            "requires_approval": report["risk_level"] == "high",
+            "approved": approve, "changes": changes, "created_at": ts}
+    os.makedirs(out_dir, exist_ok=True)
+    with open(diff_path, "w", encoding="utf-8") as f:
+        json.dump(diff, f, ensure_ascii=False, indent=1)
+    report["diff"] = diff_path
+
+    if dry_run:
+        report["validation"] = validate_repair(mode, before, new_dto)
+        v = report["validation"]
+        return v["passed"], ("DRY-RUN 未写接口；拟改 %d 处；验证 %s%s" %
+                             (len(changes), "PASS" if v["passed"] else "FAIL",
+                              "" if v["passed"] else " → " + "; ".join(v["errors"][:3]))), report
+
     st, resp = post("/item/center/updateErpItemByNumIid",
-                    {"numIid": num_iid, "erpItemUpdateDTO": dto})
+                    {"numIid": num_iid, "erpItemUpdateDTO": new_dto})
+    if resp.get("_recovery_required"):
+        # 写请求超时：服务端可能已保存——回读判定实际状态，绝不盲目重提交
+        time.sleep(3)
+        chk = _get_dto(num_iid)
+        state = "已生效" if chk and json.dumps(chk, ensure_ascii=False, sort_keys=True) != json.dumps(before, ensure_ascii=False, sort_keys=True) else "未生效或无法判定"
+        return False, (f"写请求超时（服务端状态未知），回读判定：{state}。"
+                       f"不要直接重跑——确认未生效后手动重试；快照 {snap_path}"), report
     if st != 200 or not resp.get("success"):
-        return False, json.dumps(resp, ensure_ascii=False)[:300]
+        return False, json.dumps(resp, ensure_ascii=False)[:300], report
+    report["submitted"] = True
+
     time.sleep(2)
-    chk = query_detail(num_iid)
-    if not chk:
-        return False, "提交成功但回读失败"
-    chg = sum(1 for s in (chk.get("skus") or []) if len(s.get("skuAttributesList") or []) <= 1) if mode == "single_tier" else None
-    return True, f"ok (修改SKU数={changed})"
+    after = _get_dto(num_iid)
+    if not after:
+        return False, "提交成功但回读失败（修复结果未验证，禁止进入发布）", report
+    report["validation"] = validate_repair(mode, before, after)
+    v = report["validation"]
+    if not v["passed"]:
+        return False, ("已提交但修复后验证 FAIL → %s；回滚：用快照 original_dto 走 update_erp_item "
+                       "整包回写（%s）" % ("; ".join(v["errors"][:3]), snap_path)), report
+    return True, f"ok（修改 {len(changes)} 处，验证 PASS，快照 {snap_path}）", report
+
 
 def main():
     import argparse
@@ -217,9 +170,29 @@ def main():
     p.add_argument("--erp-code", required=True)
     p.add_argument("--mode", required=True, choices=["single_tier", "fill_pic", "price_cap", "fix_imgs", "unify_pic"])
     p.add_argument("--keep-title", default=None)
+    p.add_argument("--dry-run", action="store_true", help="只算 diff 与验证，不调写接口")
+    p.add_argument("--approve", action="store_true", help="高风险（C类）修复的人工批准位")
+    p.add_argument("--out", default="erp_data")
     a = p.parse_args()
-    ok, msg = repair(a.num_iid, a.erp_code, a.mode, a.keep_title)
-    print("OK " if ok else "FAIL", a.num_iid, a.erp_code, a.mode, "|", msg)
+    ok, msg, report = repair(a.num_iid, a.erp_code, a.mode, a.keep_title,
+                             dry_run=a.dry_run, approve=a.approve, out_dir=a.out)
+    print(("OK " if ok else "FAIL"), a.num_iid, a.erp_code, a.mode,
+          f"[{report['risk_level']}]", "|", msg)
+    v = report.get("validation")
+    if v:
+        for c in v["checks"]:
+            print(f"   - {c['name']}: {'PASS' if c['passed'] else 'FAIL'}"
+                  + ("" if c["passed"] else f" {c.get('detail','')}"))
+    if ok:
+        rc = 0
+    elif "高风险拦截" in msg:
+        rc = 2
+    elif "详情拉取失败" in msg:
+        rc = 3
+    else:
+        rc = 1
+    sys.exit(rc)
+
 
 if __name__ == "__main__":
     main()

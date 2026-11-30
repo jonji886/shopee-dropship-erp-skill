@@ -97,82 +97,18 @@ def _advice_for(fail_reason):
                 return level, advice
     return None
 
-# Token 存储：优先 env ERP_QNQUERYSTRING；其次 ~/.workbuddy/secrets/erp_qnquerystring（600，不随 skill 同步/提交）；
-# 兼容旧位置 scripts/erp_token.txt（首次读到自动迁移）。严禁把 token 写进 skill 目录或提交。
-SECRETS_DIR = os.path.expanduser("~/.workbuddy/secrets")
-TOKEN_FILE = os.path.join(SECRETS_DIR, "erp_qnquerystring")
-LEGACY_TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
-EXP_BUFFER = 300  # 提前 5 分钟视为将过期，触发主动刷新
+# Token 治理已收口 scripts/erp_auth.py（2026-11-30 企业级改造 Phase 1）：
+# 优先级 env ERP_QNQUERYSTRING|ERP_TOKEN → ~/.workbuddy/secrets/erp_qnquerystring → 旧
+# scripts/erp_token.txt（自动迁移）。本文件保留同名薄包装，行为与原实现一致。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import (SECRETS_DIR, SECRETS_FILE as TOKEN_FILE,  # noqa: E402,F401
+                      LEGACY_TOKEN_FILE, EXP_BUFFER, decode_jwt, token_remaining,
+                      token_state, save_token as _save_token,
+                      fmt_remaining as _fmt_rem, TokenError)  # noqa: E402
+
 _ACTIVE_TOKEN = None  # gate 解析出的有效 token，本次运行内最高优先级（避免 env 过期 token 遮蔽刷新结果）
 
 _BUY_JS = "(function(){return sessionStorage.getItem('qnquerystring')||localStorage.getItem('templateUserToken')||'';})()"
-
-
-def _b64d(s):
-    s += "=" * (-len(s) % 4)
-    try:
-        return base64.urlsafe_b64decode(s)
-    except Exception:
-        return b""
-
-
-def decode_jwt(token):
-    """返回 (payload dict, exp)；非法返回 (None, None)。"""
-    try:
-        parts = (token or "").split(".")
-        if len(parts) != 3:
-            return None, None
-        payload = json.loads(_b64d(parts[1]))
-        return payload, payload.get("exp")
-    except Exception:
-        return None, None
-
-
-def token_remaining(token):
-    _, exp = decode_jwt(token)
-    if not exp:
-        return None
-    return exp - int(time.time())
-
-
-def token_state(token):
-    """返回 (状态, 剩余秒)：missing / expired / expiring(<24h) / valid / unknown。"""
-    if not token:
-        return "missing", None
-    rem = token_remaining(token)
-    if rem is None:
-        return "unknown", None
-    if rem <= 0:
-        return "expired", rem
-    if rem < 86400:
-        return "expiring", rem
-    return "valid", rem
-
-
-def _fmt_rem(rem):
-    if rem is None:
-        return "?"
-    rem = int(rem)
-    if rem <= 0:
-        return f"已过期{-rem}s"
-    d, r = divmod(rem, 86400)
-    h, r = divmod(r, 3600)
-    m, s = divmod(r, 60)
-    if d:
-        return f"{d}天{h}时{m}分"
-    if h:
-        return f"{h}时{m}分"
-    return f"{m}分{s}秒"
-
-
-def _save_token(tok):
-    os.makedirs(SECRETS_DIR, exist_ok=True)
-    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
-        f.write(tok.strip())
-    try:
-        os.chmod(TOKEN_FILE, 0o600)
-    except Exception:
-        pass
 
 
 def _load_token_raw(args):
@@ -181,20 +117,10 @@ def _load_token_raw(args):
     tok = getattr(args, "token", None) or ""
     if tok:
         return tok.strip()
-    tok = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN") or ""
-    if tok:
-        return tok.strip()
-    if os.path.exists(TOKEN_FILE):
-        tok = open(TOKEN_FILE, "r", encoding="utf-8").read().strip()
-        if tok:
-            return tok
-    if os.path.exists(LEGACY_TOKEN_FILE):  # 一次性迁移
-        tok = open(LEGACY_TOKEN_FILE, "r", encoding="utf-8").read().strip()
-        if tok:
-            _save_token(tok)
-            print(f"[erp][迁移] 已从旧位置 {LEGACY_TOKEN_FILE} 迁移到 {TOKEN_FILE}（旧文件可删）")
-            return tok
-    return ""
+    from erp_auth import TokenManager
+    tm = TokenManager()
+    tok, _src = tm._load_raw()
+    return tok
 
 
 def _scan_chrome_storage():

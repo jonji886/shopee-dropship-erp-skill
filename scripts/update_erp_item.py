@@ -24,29 +24,21 @@
 """
 import argparse, csv, json, os, sys, time, urllib.request
 
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
-SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 1.0
-_last = [0.0]
+
+# 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth（统一 env→secrets→legacy 优先级），
+# 请求收口 erp_client（updateErpItemByNumIid 为写接口：超时不重放，recovery_required 交调用方对账）。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token  # noqa: E402
+from erp_client import get_default_client, make_erp_post  # noqa: E402
 
 
 def _token():
-    t = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
-    if t:
-        return t.strip()
-    if os.path.exists(SECRETS_FILE):
-        return open(SECRETS_FILE, encoding="utf-8").read().strip()
-    try:
-        return open(TOKEN_FILE, encoding="utf-8").read().strip()
-    except OSError:
-        sys.exit("[erp] 找不到 token：先登录并设置 secrets 或 ERP_TOKEN")
+    return get_token()
 
 
-# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）。
-# 原实现只有 1s 节流，批量调用触发 707 后整批标失败，靠外层循环自愈。
-from erp_http import make_post  # noqa: E402
-post = make_post(_token, min_interval=MIN_INTERVAL, retries=3)
+post = make_erp_post(get_default_client(min_interval=MIN_INTERVAL))
 
 
 def query_detail(num_iid):
@@ -57,13 +49,41 @@ def query_detail(num_iid):
     return resp["data"]
 
 
-def update_title(num_iid, erp_code, new_title, verify=True):
-    dto = query_detail(num_iid)
+def _get_dto(num_iid):
+    d = query_detail(num_iid)
+    if not d:
+        return None
+    return d.get("erpItemUpdateDTO") or d
+
+
+def update_title(num_iid, erp_code, new_title, verify=True, dry_run=False, out_dir=None):
+    """改标题（B 类中风险，写路径）。2026-11-30 Phase 2 加固：
+    --dry-run 只输出 diff 不写；正式写前落原始快照；写超时不重放、回读定状态。"""
+    from repair_safety import make_snapshot, save_snapshot
+    dto = _get_dto(num_iid)
     if dto is None:
         return False, "详情拉取失败"
+    old_title = dto.get("title", "")
+    diff = [{"field": "title", "before": old_title, "after": new_title,
+             "reason": "manual/batch update"}]
+    if dry_run:
+        print(json.dumps({"item_id": str(num_iid), "offer_id": erp_code,
+                          "repair_mode": "title", "risk_level": "medium",
+                          "dry_run": True, "requires_approval": False,
+                          "changes": diff}, ensure_ascii=False, indent=1))
+        return True, "DRY-RUN 未写接口"
+    snap, _ = make_snapshot(num_iid, "title", dto, reason="title update")
+    if out_dir:
+        snap["snap_path"] = save_snapshot(snap, out_dir)
     dto["title"] = new_title
     st, resp = post("/item/center/updateErpItemByNumIid",
                     {"numIid": num_iid, "erpItemUpdateDTO": dto})
+    if resp.get("_recovery_required"):
+        time.sleep(3)
+        chk = _get_dto(num_iid)
+        applied = bool(chk and chk.get("title") == new_title)
+        return False, ("写请求超时（服务端状态未知），回读判定: %s。确认未生效再重试；"
+                       "快照 %s" % ("已生效" if applied else "未生效", snap.get("snap_path", "-")))
     if st != 200 or not resp.get("success"):
         return False, json.dumps(resp, ensure_ascii=False)[:300]
     if verify:
@@ -86,11 +106,14 @@ def main():
     u.add_argument("--erp-code", required=True)
     u.add_argument("--title", required=True)
     u.add_argument("--no-verify", action="store_true")
+    u.add_argument("--dry-run", action="store_true", help="只输出 diff，不调写接口")
+    u.add_argument("--out", default="./erp_data")
 
     b = sub.add_parser("batch")
     b.add_argument("--file", required=True)
     b.add_argument("--out", default="./erp_data")
     b.add_argument("--no-verify", action="store_true")
+    b.add_argument("--dry-run", action="store_true", help="全批只出 diff，不写")
 
     a = p.parse_args()
 
@@ -105,8 +128,13 @@ def main():
         return
 
     if a.cmd == "update":
-        ok, msg = update_title(a.num_iid, a.erp_code, a.title, verify=not a.no_verify)
+        ok, msg = update_title(a.num_iid, a.erp_code, a.title, verify=not a.no_verify,
+                               dry_run=a.dry_run, out_dir=a.out)
         print("OK " if ok else "FAIL", a.num_iid, a.erp_code, "->", a.title, "|", msg)
+        if not ok and "详情拉取失败" in msg:
+            sys.exit(3)
+        if not ok:
+            sys.exit(1)
         return
 
     # batch
@@ -125,7 +153,8 @@ def main():
         if not (num_iid and erp_code and title):
             results.append({"numIid": num_iid, "erpCode": erp_code, "new_title": title, "ok": False, "msg": "缺字段"})
             continue
-        ok, msg = update_title(num_iid, erp_code, title, verify=not a.no_verify)
+        ok, msg = update_title(num_iid, erp_code, title, verify=not a.no_verify,
+                               dry_run=a.dry_run, out_dir=a.out)
         results.append({"numIid": num_iid, "erpCode": erp_code, "new_title": title, "ok": ok, "msg": msg})
         print(f"[{i}/{len(rows)}] {'OK' if ok else 'FAIL'} {erp_code} | {title[:24]} | {msg}")
     with open(os.path.join(a.out, "update_titles_result.json"), "w", encoding="utf-8") as f:

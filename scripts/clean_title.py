@@ -32,8 +32,6 @@ token 优先读环境变量 ERP_QNQUERYSTRING/ERP_TOKEN 与 ~/.workbuddy/secrets
 """
 import argparse, json, os, re, sys, time, urllib.request
 
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
-SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 2.0       # 批量请求间隔（实测 1s 会触发限流）
 RETRY_WAIT = 3.0         # 失败后重试等待
@@ -62,21 +60,17 @@ PREFIX_WORDS = [
 ANYWHERE_WORDS = ["批发", "现货", "可定制"]
 
 
+# 2026-11-30 企业级改造 Phase 1：token/请求收口（写接口超时不重放）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token  # noqa: E402
+from erp_client import get_default_client, make_erp_post  # noqa: E402
+
+
 def _token():
-    t = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
-    if t:
-        return t.strip()
-    if os.path.exists(SECRETS_FILE):
-        return open(SECRETS_FILE, encoding="utf-8").read().strip()
-    try:
-        return open(TOKEN_FILE, encoding="utf-8").read().strip()
-    except OSError:
-        sys.exit("[clean] 找不到 token：先登录并设置 secrets 或 ERP_TOKEN")
+    return get_token()
 
 
-# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）
-from erp_http import make_post  # noqa: E402
-post = make_post(_token, min_interval=MIN_INTERVAL, retries=3)
+post = make_erp_post(get_default_client(min_interval=MIN_INTERVAL))
 
 
 def clean_title(title):

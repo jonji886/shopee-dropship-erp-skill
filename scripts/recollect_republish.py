@@ -144,8 +144,11 @@ def main():
                 ("clean_title", ["python3", "clean_title.py", "clean", "--num-iid", num_iid]),
                 ("fix_sku_names", ["python3", "fix_sku_names.py", "fix", "--num-iid", num_iid]
                  + (["--unique-suffix"] if args.unique_suffix else [])),
+                # 2026-11-30 Phase 2：price_cap 为 C 类高风险（删SKU压价差）。
+                # 本链路已在入口要求用户显式 --execute，视为该批次人工授权，故带 --approve；
+                # 单独调用 repair_erp_item.py 时 C 类仍默认拦截。
                 ("price_cap", ["python3", "repair_erp_item.py", "--num-iid", num_iid,
-                               "--erp-code", sid, "--mode", "price_cap"]),
+                               "--erp-code", sid, "--mode", "price_cap", "--approve"]),
             ]
             for name, cmd in steps:
                 print(sid, name, flush=True)

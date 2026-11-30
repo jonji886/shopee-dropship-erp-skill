@@ -82,14 +82,16 @@ def _load_tc():
     return mod
 
 
+# 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token, TokenError  # noqa: E402
+
+
 def _token():
-    env = os.environ.get("ERP_QNQUERYSTRING") or os.environ.get("ERP_TOKEN")
-    if env:
-        return env.strip()
-    for p in (SECRETS_FILE, TOKEN_FILE):
-        if os.path.exists(p):
-            return open(p, encoding="utf-8").read().strip()
-    sys.exit("ERROR: 找不到 ERP token（ERP_QNQUERYSTRING / ~/.workbuddy/secrets/erp_qnquerystring）")
+    try:
+        return get_token()
+    except TokenError as e:
+        sys.exit(f"ERROR: {e}")
 
 
 def _post(path, body):

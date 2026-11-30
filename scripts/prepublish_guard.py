@@ -44,9 +44,7 @@ import argparse, csv, json, os, re, sys, time, urllib.request, urllib.error
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 2.0
 _last = [0.0]
-
-SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
+# token 治理已收口 scripts/erp_auth.py（2026-11-30 Phase 1）
 
 TITLE_MAX = 45            # 超过则 VN 翻译失败风险高（WARN）
 NAME_MAX = 20             # 规格名上限（FAIL，机翻截断撞名根因）
@@ -140,21 +138,19 @@ def _load_p0_ledger():
         return {}
 
 
-def _token():
-    t = os.environ.get("ERP_TOKEN")
-    if t:
-        return t.strip()
-    if os.path.exists(SECRETS_FILE):
-        return open(SECRETS_FILE).read().strip()
-    if os.path.exists(TOKEN_FILE):
-        return open(TOKEN_FILE).read().strip()
-    sys.exit("[guard] 找不到 token：设置 ERP_TOKEN 或登录后写入 secrets")
-
-
-# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）。
+# 2026-11-30 企业级改造 Phase 1：token/请求收口（统一 env 优先级）。
 # 保留原 MIN_INTERVAL=2.0（queryDetail 实测 1s 会限流），限流由退避兜底而非整批失败。
-from erp_http import make_post  # noqa: E402
-post = make_post(_token, min_interval=MIN_INTERVAL, retries=3)
+# 本脚本只读（query 类接口），可安全重试。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token  # noqa: E402
+from erp_client import get_default_client, make_erp_post  # noqa: E402
+
+
+def _token():
+    return get_token()
+
+
+post = make_erp_post(get_default_client(min_interval=MIN_INTERVAL))
 
 
 def resolve_num_iids(source_ids):

@@ -31,13 +31,17 @@ import argparse, base64, hashlib, json, os, random, sys, time
 import urllib.request, urllib.error
 
 BASE = "https://erp.kuaidizs.cn"
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
 _policy_cache = {}
+
+# 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth（原实现只认 ERP_TOKEN 且旧文件
+# 不存在时直接抛裸 OSError；现统一 env→secrets→legacy，缺失给明确指引）
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token  # noqa: E402
 
 
 def _token():
-    tok = os.environ.get("ERP_TOKEN") or open(TOKEN_FILE, encoding="utf-8").read().strip()
-    return tok
+    return get_token()
 
 
 def _req(url, data=None, headers=None, method=None, timeout=60):

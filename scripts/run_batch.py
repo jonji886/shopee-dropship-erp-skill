@@ -382,8 +382,10 @@ def main():
                     continue
                 for c in codes:
                     if c == "price_spread":
+                        # price_cap 属 C 类：本编排链写操作已由用户 --yes 授权，故显式 --approve
                         run([PY, "scripts/repair_erp_item.py", "--num-iid", nid,
-                             "--erp-code", sid, "--mode", "price_cap", "--keep-title", title],
+                             "--erp-code", sid, "--mode", "price_cap", "--keep-title", title,
+                             "--approve"],
                             f"price_cap {sid}", check=False)
                         repaired.add(sid)
                     elif c in ("name_dup", "name_too_long"):

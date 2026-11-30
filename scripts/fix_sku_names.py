@@ -37,24 +37,17 @@ RETRY_WAIT = 3.0
 SKU_NAME_MAX = 20           # 精简后规格名上限（字符）；给机翻留余量
 _last = [0.0]
 
-SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
-TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "erp_token.txt")
+# 2026-11-30 企业级改造 Phase 1：token/请求收口（统一 env 优先级；写接口超时不重放）
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from erp_auth import get_token  # noqa: E402
+from erp_client import get_default_client, make_erp_post  # noqa: E402
 
 
 def _token():
-    t = os.environ.get("ERP_TOKEN")
-    if t:
-        return t.strip()
-    if os.path.exists(SECRETS_FILE):
-        return open(SECRETS_FILE).read().strip()
-    if os.path.exists(TOKEN_FILE):
-        return open(TOKEN_FILE).read().strip()
-    sys.exit("[fix-sku] 找不到 token：设置 ERP_TOKEN 或登录后写入 secrets")
+    return get_token()
 
 
-# 2026-11-26 提效改造：post 收口到 erp_http（令牌桶 + 707 指数退避自动重试）
-from erp_http import make_post  # noqa: E402
-post = make_post(_token, min_interval=MIN_INTERVAL, retries=3)
+post = make_erp_post(get_default_client(min_interval=MIN_INTERVAL))
 
 
 def query_detail(num_iid):
