@@ -2,6 +2,9 @@
 
 > 交接日期：2026-11-30 ｜ 交接人：WorkBuddy Agent（已完成 Phase 0-4 及 Phase 5 大部分）
 > 仓库路径：`/Users/jizhongjian/.workbuddy/skills/shopee-light-listing`（git remote: github.com/jonji886/shopee-dropship-erp-skill）
+> **注意**：上面这个路径是**软链**，真实目录（git 仓库实体）是
+> `/Users/jizhongjian/Library/Application Support/DoubaoWork/Default/.doubaowork/agent_mode/workspace/.user_skills/shopee-light-listing`
+> 两者同一份文件；路径含空格，shell 命令务必加引号。
 > 任务背景：将个人铺货 Skill 升级为企业级工程（原始任务书见对话记录，Phase 0-5 + 验收标准）。
 
 ## 0. 环境事实（先读，避免踩坑）
@@ -97,3 +100,37 @@ python3 scripts/repair_erp_item.py --num-iid 1575508551069364224 \
 python3 database/task_store.py stats                   # 台账
 git log --oneline -6 && git status --short | grep -v '^??'
 ```
+
+## 附录 A：仓库完整目录（真实路径，2026-11-30）
+
+```
+shopee-light-listing/                      # git 仓库根（= DoubaoWork/.user_skills/shopee-light-listing）
+├── SKILL.md  README.md  pytest.ini  .gitignore  .env(gitignored, Aidge凭证)
+├── scripts/ (47 个)
+│   ├── 平台层: erp_auth.py erp_client.py erp_http.py repair_safety.py recovery_guard.py task_logger.py
+│   ├── ERP主链: erp_api_client.py update_erp_item.py repair_erp_item.py clean_title.py
+│   │            fix_sku_names.py fix_stock.py erp_upload.py erp_token_grab.py recollect_republish.py
+│   │            verify_publish.py published_ledger.py backflow.py profit_report.py
+│   ├── 闸门族: select_gate.py prepublish_guard.py title_compliance.py image_gate.py img_grade.py
+│   │            match_guard.py preselect.py settlement_grade.py demand_filter.py
+│   ├── 取数族: aibuy_rank_client.py linkfox_demand.py aidge_client.py market_scan.py
+│   ├── 下架族: off_shelf.py off_shelf_api.py browser_off_shelf.py browser_collection_delete.py
+│   ├── 编排:   run_batch.py health_check.py
+│   ├── 杂项:   erase_text.py erase_text_cv2.py audit_cn_images.py demand_cache_check.py
+│   │            ocr_vision.swift _extract_picks.py _match_offers.py _step1_score.py
+│   └── _backup_20261126/                  # 提效改造前脚本备份（勿引用）
+├── database/  __init__.py state_machine.py task_store.py
+├── schemas/   failure.schema.json recovery.schema.json task.schema.json
+├── tests/     conftest.py
+│   ├── unit/        test_erp_client test_token_manager test_repair_validation test_repair_diff
+│   │                test_task_store test_state_machine test_recovery_guard test_task_logger (.py)
+│   ├── integration/ test_mock_publish test_mock_recovery test_dry_run_no_write (.py)
+│   └── fixtures/    sample_product.json sample_sku.json sample_errors.json（合成脱敏数据）
+├── docs/      CODE_AUDIT ARCHITECTURE ERROR_HANDLING RECOVERY_DESIGN SECURITY TESTING HANDOFF (.md)
+├── references/ api-candidates erp-api selection-rules browser-recipes linkfox-demand-selection
+│               off-shelf republish-fresh listing-compliance market-viability title-rewrite-spec (.md)
+└── 运行数据（gitignored，勿提交）：aibuy_data(301) erp_data(117) demand_data(72) aidge_data(7)
+                erp_probe(1: detail.json 真实DTO样本) evidence(1) .pytest_tmp .pytest_cache
+```
+
+git 现状：tracked 104 文件（tests/docs/schemas/database 部分尚未入库的文件已随 5 个改造 commit 提交）；分支 main，HEAD=`6f47718`（+本次附录提交）。
