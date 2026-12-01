@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "_doc": "唯一指标真源。README/docs 的数字只能来自这里；改数先改本文件，再跑 `python3 scripts/metrics.py write` 渲染，`python3 scripts/metrics.py check` 校验。tier 取值见 README「指标体系」节。",
-  "updated_at": "2026-11-30",
+  "updated_at": "2026-12-01",
   "render": {
     "title": "结果指标（自动生成，勿手改）",
     "columns": [
@@ -97,9 +97,9 @@
     },
     "test_count": {
       "label": "Mock 测试用例数",
-      "value": 111,
-      "display": "111 passed",
-      "n": "111",
+      "value": 152,
+      "display": "152 passed",
+      "n": "152",
       "method": "pytest 全绿；全部 Mock，零真实写操作",
       "tier": "VERIFIED",
       "measured_at": "2026-11-30",
@@ -178,8 +178,8 @@
     "ledger_tasks": {
       "label": "台账任务状态分布",
       "value": null,
-      "display": "PUBLISHED 60 / SUBMITTED 72 / MANUAL_REVIEW 23 / PROCESSING 10 / FAILED 1",
-      "n": "166",
+      "display": "PUBLISHED 60 / SUBMITTED 112 / MANUAL_REVIEW 23 / PROCESSING 10 / FAILED 1",
+      "n": "206",
       "method": "SQLite task_store stats 快照",
       "tier": "VERIFIED",
       "measured_at": "2026-11-30",

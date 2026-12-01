@@ -1,0 +1,7 @@
+{
+  "_comment": "自检期望。demo 跑完会比对，不一致则退出码非 0——防止样例与代码任一侧被改动后 demo 静默失真。",
+  "mode": "guard",
+  "expect_fail_codes": ["sku_ip_redline"],
+  "expect_exit": 1,
+  "note": "标题干净，但 SKU 名含 IP 形象。实测该品白跑一轮 collect+distribute 才发现。"
+}

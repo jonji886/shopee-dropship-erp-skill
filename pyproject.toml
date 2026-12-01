@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shopee-light-listing"
+version = "0.4.0"
+description = "Shopee 轻出海铺货可靠性流水线：选品硬闸 → 采集 → 发布前拦截 → 逐站验收 → 失败归因闭环"
+readme = "README.md"
+# 3.11 是硬门槛：rules_loader 用 tomllib，低于此版本 import 即失败。
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+# 说明：本仓库不是可 import 的库，而是一组带 CLI 的脚本（靠 sys.path 互相引用）。
+# 因此刻意不声明 packages —— 这里只用 pyproject 表达「元数据 + Python 版本下限」，
+# 让 pip / CI / 依赖扫描工具能读懂约束，不做实际打包。
+# 入口是 scripts/sll.py，见 README「快速开始」。
+[tool.setuptools]
+packages = []

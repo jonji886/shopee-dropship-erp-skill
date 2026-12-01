@@ -1,0 +1,51 @@
+{
+ "generated_at": "2026-12-01 16:04:32",
+ "dataset": "eval/failure_cases.jsonl",
+ "overall": {
+  "n": 33,
+  "accuracy": 1.0,
+  "weighted_accuracy": 1.0,
+  "weight_sum": 116,
+  "fallback_rate": 0.0909,
+  "fallback_unfair": 0,
+  "action_coverage": 0.9091,
+  "wrong": []
+ },
+ "by_set": {
+  "core": {
+   "n": 23,
+   "accuracy": 1.0,
+   "weighted_accuracy": 1.0,
+   "weight_sum": 106,
+   "fallback_rate": 0.087,
+   "fallback_unfair": 0,
+   "action_coverage": 0.913,
+   "wrong": []
+  },
+  "perturb": {
+   "n": 10,
+   "accuracy": 1.0,
+   "weighted_accuracy": 1.0,
+   "weight_sum": 10,
+   "fallback_rate": 0.1,
+   "fallback_unfair": 0,
+   "action_coverage": 0.9,
+   "wrong": []
+  }
+ },
+ "confusion": {},
+ "categories_in_rules": [
+  "ERPCODE_DUP",
+  "STOCK_RANGE",
+  "PRICE_GAP",
+  "SKU_STRUCT",
+  "IMAGE_DEFECT",
+  "ATTR_REQUIRED",
+  "TRANSLATE_SKU",
+  "TRANSLATE_TITLE",
+  "CHANNEL_UNSUPPORTED",
+  "IP_BRAND",
+  "PLATFORM_REJECT"
+ ],
+ "unused_categories": []
+}

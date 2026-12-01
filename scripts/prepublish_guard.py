@@ -26,11 +26,21 @@ prepublish_guard.py — Shopee 轻出海 distribute 前硬闸（2026-11-12 新�
        → 换干净 offer 优先（正解在 Step2 选源期，select_gate 已前移硬拦）；
        仅 Hero 品走 aidge remove → erp_upload.py 转存 OSS → update_erp_item.py 回写；
        ⚠ 禁止"修复后重采"（重采拉回原图覆盖修复，2026-11-26 修正旧矛盾口径）
+  FAIL（2026-12-01 前移新增，均为实测"发布后被平台打回、本可 distribute 前拦下"）：
+    9. 规格名命中 IP 红线（sku_ip_redline）——标题干净但 SKU 名带迪士尼/哆啦A梦/
+       蜡笔小新等（词表复用 select_gate.REDLINE）。实测 1003959241123：标题无 IP 字样、
+       白跑一轮 collect+distribute，看图阶段才发现侵权。命中→弃品换 offer，勿发。
+    10. 同层级变体图混用（variant_pic_partial）——部分选项有图部分没图，平台必报
+       「层级变体选项的图片数量不等于层级变体的选项数量」整品 fail。全有/全无图均合法。
+       常见缺图源=占位 SKU（"批量单拍下联系客服"类）。
   WARN（不阻断，人工确认）：
     - 主图含英文/大段文字（img_grade C 级；纯尺寸标注可忽略）
     - 标题 > 45 字符（VN 站 Name translate failed 主因，建议缩短）
     - 变体图 skuPicUrl 不在商品主图集（"映像编号不等于选项编号"风险）
       → repair_erp_item.py --mode unify_pic
+    - 规格名长同构机翻撞名风险（name_translation_collision_risk）：≥10 个选项且平均
+      ≥8 字符时点名 `fix_sku_names --unique-suffix` 预防（中文唯一≠译文唯一，实测
+      733744765017 首轮 6/7 站败于此，修名重发一轮才通过）
 
 用法：
   python3 prepublish_guard.py --source-ids <货源ID逗号分隔> [--out ./erp_data]
@@ -56,6 +66,18 @@ JUNK_WORDS = [
     "批发", "现货", "可定制",
     "亚马逊", "Amazon", "ebay", "Etsy", "wish", "速卖通", "AliExpress",
 ]
+
+# SKU 级 IP 红线词表（2026-12-01 前移）：直接复用 select_gate.REDLINE（单一词表源，
+# 改词只改 select_gate）。select_gate 只查标题，但 1688 大量 IP 品标题干净、
+# IP 名藏在 SKU 规格名里（实测：手机支架标题无字样，SKU 名含「迪士尼家族/哆啦A梦/小新超人」），
+# 发出去必侵权。本闸门在 distribute 前把 valueName/skuName 也扫一遍。
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from select_gate import REDLINE as _REDLINE
+except Exception:  # select_gate 不可用时退化为空表（安全侧：宁可漏报也不崩闸门）
+    _REDLINE = {}
+# 排除误杀组：品牌名组是选品侧自维护的商户品牌，SKU 名里出现概率低且语义不同，保留扫描
+SKU_IP_GROUPS = {k: v for k, v in _REDLINE.items() if k in ("IP联名/卡通形象",)}
 
 # 主图干净度闸门（图片语言策略 2026-11-19）：D=含中文 FAIL，C=含英文/大段文字 WARN
 # 分级账本与 img_grade.py 共用：erp_data/img_grade_main.json（source_id 键）
@@ -216,6 +238,23 @@ def check_detail(dto, ledger=None):
             issues.append({"level": "FAIL", "code": "name_too_long",
                            "msg": f"{len(too_long)} 个规格名 > {NAME_MAX} 字符（机翻截断→译文撞名/翻译失败）；"
                                   f"跑 fix_sku_names.py fix --num-iid {dto.get('numIid')}"})
+        # 2c. SKU 级 IP 红线（2026-12-01 前移：标题干净但规格名带迪士尼/哆啦A梦等，
+        #     实测 1003959241123 整品踩线，白跑一轮 collect+distribute）
+        for grp, words in SKU_IP_GROUPS.items():
+            hit = sorted({w for w in words for n in names if w.lower() in n.lower()})
+            if hit:
+                issues.append({"level": "FAIL", "code": "sku_ip_redline",
+                               "msg": f"规格名命中 IP 红线[{grp}]: {hit}（侵权硬红线，改图改字救不回印花本身；"
+                                      f"弃品换无 IP offer，勿 distribute）"})
+        # 2d. 长同构规格名预警（2026-12-01 前移：中文唯一≠译文唯一，BR/MX/VN 机翻撞名的
+        #     结构性根因=共享长前缀。撞过一次再修=白跑一轮，这里直接点名 --unique-suffix）
+        if not dup and len(names) >= 10:
+            avg = sum(len(n) for n in names) / len(names)
+            if avg >= 8:
+                issues.append({"level": "WARN", "code": "name_translation_collision_risk",
+                               "msg": f"{len(names)} 个规格名平均 {avg:.0f} 字符（中文唯一但小语种站机翻易撞名，"
+                                      f"实测 733744765017 首轮 6/7 站因此失败）；"
+                                      f"fix_sku_names.py fix --num-iid {dto.get('numIid')} --unique-suffix 预防性加编号前缀"})
     # 4. 层级
     for s in skus:
         attrs = s.get("skuAttributesList") or []
@@ -299,6 +338,22 @@ def check_detail(dto, ledger=None):
         issues.append({"level": "WARN", "code": "sku_pic_outside",
                        "msg": f"{outside} 处变体图不在商品主图集（'映像编号不等于选项编号'风险）；"
                               f"稳妥起见 repair_erp_item.py --mode unify_pic"})
+    # 10. 变体图覆盖一致性（2026-12-01 前移，实测 1003959241123 整品 FAIL 的根因）：
+    #     同一层级选项"部分有图部分没图"→ Shopee 报「层级变体选项的图片数量不等于层级变体的选项数量」。
+    #     全有图/全无图都合法；混用必败。占位 SKU（"联系客服"类）是常见缺图源。
+    for prop in (dto.get("skuPropertyList") or []):
+        vals = prop.get("propertyValueInfoList") or []
+        if len(vals) < 2:
+            continue
+        with_pic = sum(1 for v in vals if str(v.get("url") or "").strip())
+        if 0 < with_pic < len(vals):
+            missing = [str(v.get("valueName") or "")[:24] for v in vals
+                       if not str(v.get("url") or "").strip()][:3]
+            issues.append({"level": "FAIL", "code": "variant_pic_partial",
+                           "msg": f"层级「{prop.get('propertyName')}」{len(vals)} 个选项中仅 {with_pic} 个有变体图"
+                                  f"（混用必报'图片数量不等于选项数量'，整品 fail）；缺图样例 {missing}。"
+                                  f"处置：占位/客服类 SKU 直接删行（fix 前先确认非在售款），"
+                                  f"或给缺图选项补变体图/统一走 unify_pic"})
     return issues
 
 

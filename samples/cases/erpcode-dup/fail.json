@@ -1,0 +1,12 @@
+{
+  "_comment": "真实失败原文（脱敏：动态 offerId 已保留但店铺/账号已剔除）。来源 erp_data 实测记录，站点 MY。此 case 走『发布后归因』路径，不是守卫拦截路径——因为它事前不可见。",
+  "offer_id": "733744765017",
+  "site": "MY",
+  "status": "fail",
+  "raw": "目标平台店铺商品编码已存在\n已自动填充源商品ID为商品编码：1577342720934379520",
+  "context": {
+    "note": "同品第二次铺货。第一次因 SKU 名翻译失败被打回，Shopee 侧留下编码占位，重铺直接撞编码冲突。",
+    "history_publish_count": 2,
+    "has_success_record": false
+  }
+}

@@ -108,7 +108,9 @@ def args_for(out, **kw):
 
 
 # ---------------- token ----------------
-def test_token_ensure_valid(mock_env, tmp_path):
+def test_token_ensure_valid(mock_env, tmp_path, monkeypatch):
+    # 探活是新增的服务端校验，此用例只测 env token 有效即返回，桩掉网络。
+    monkeypatch.setattr(E, "probe_token", lambda tok: ("valid", "ok"))
     E.ensure_token(args_for(tmp_path))  # env token 有效即返回，不刷新不 exit
 
 

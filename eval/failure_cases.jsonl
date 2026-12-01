@@ -1,0 +1,35 @@
+{"id": "FC001", "set": "core", "raw": "发布失败：名称翻译失败", "expect": "TRANSLATE_TITLE", "weight": 28, "source": "erp_data/*.json 实测原文", "tier": "VERIFIED", "note": "本地留存失败记录中最高频单项"}
+{"id": "FC002", "set": "core", "raw": "“注册ID”属性为必填项，请检查并更新。", "expect": "ATTR_REQUIRED", "weight": 17, "source": "erp_data/*.json 实测原文", "tier": "VERIFIED", "note": "BR 站资质字段，占据第二位"}
+{"id": "FC003", "set": "core", "raw": "目标平台店铺商品编码已存在\n已自动填充源商品ID为商品编码：1577342720934379520", "expect": "ERPCODE_DUP", "weight": 4, "source": "erp_data/*.json 实测原文", "tier": "VERIFIED", "note": "带换行与动态ID，测正则/子串鲁棒性"}
+{"id": "FC004", "set": "core", "raw": "目标平台店铺商品编码已存在", "expect": "ERPCODE_DUP", "weight": 3, "source": "erp_data/publish_logs.csv 实测原文", "tier": "VERIFIED", "note": ""}
+{"id": "FC005", "set": "core", "raw": "发布失败：选项名称翻译失败", "expect": "TRANSLATE_SKU", "weight": 3, "source": "erp_data/*.json 实测原文", "tier": "VERIFIED", "note": "关键歧义点：含『名称翻译失败』子串，但必须归 SKU 而非 TITLE"}
+{"id": "FC006", "set": "core", "raw": "规格选项名称重复。请使用唯一名称。", "expect": "SKU_STRUCT", "weight": 2, "source": "erp_data/*.json 实测原文", "tier": "VERIFIED", "note": ""}
+{"id": "FC007", "set": "core", "raw": "发布失败", "expect": "PLATFORM_REJECT", "weight": 1, "source": "erp_data/*.json 实测原文", "tier": "VERIFIED", "note": "空原因，必须落兜底并标记需人工"}
+{"id": "FC008", "set": "core", "raw": "层级变体选项的图片数量不等于层级变体选项的数量，全局层级选项的图片数量不等于第一层级选项的数量，request_id=e3e3e7f3612de0e0106142e104b71b00", "expect": "SKU_STRUCT", "weight": 1, "source": "erp_data/*.json 实测原文", "tier": "VERIFIED", "note": "含『图片』二字，必须不被 IMAGE_DEFECT 抢走"}
+
+{"id": "FC101", "set": "core", "raw": "库存须 0-500000 范围", "expect": "STOCK_RANGE", "weight": 7, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "原记录未归档逐行，仅存归因汇总"}
+{"id": "FC102", "set": "core", "raw": "型号的库存应在0-500000之间", "expect": "STOCK_RANGE", "weight": 4, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "同一原因的另一种机型措辞"}
+{"id": "FC103", "set": "core", "raw": "规格之间价格比例不能大于7倍", "expect": "PRICE_GAP", "weight": 9, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "卷材/多尺寸类天然触发，换 offer 无效"}
+{"id": "FC104", "set": "core", "raw": "商品规格属性不能为空", "expect": "ATTR_REQUIRED", "weight": 3, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "SKU=0 单规格款"}
+{"id": "FC105", "set": "core", "raw": "最多支持2层tier_variations", "expect": "SKU_STRUCT", "weight": 3, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": ""}
+{"id": "FC106", "set": "core", "raw": "GlobalModelSetting.TierIndex无效", "expect": "SKU_STRUCT", "weight": 2, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "英文错误码形态"}
+{"id": "FC107", "set": "core", "raw": "tier_variation选项的映像编号不等于选项编号", "expect": "SKU_STRUCT", "weight": 3, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "unify_pic 可解"}
+{"id": "FC108", "set": "core", "raw": "404客户端错误: 未找到url cbu01.alicdn.com/img/abc.jpg", "expect": "IMAGE_DEFECT", "weight": 2, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "1688 旧图已删"}
+{"id": "FC109", "set": "core", "raw": "图像比率超出限制，比例0.5-32，image_url=cbu01.sorry.com/x.webp", "expect": "IMAGE_DEFECT", "weight": 3, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "防盗链占位图"}
+{"id": "FC110", "set": "core", "raw": "产品描述图像高度应在32-100000内，actual_value<32", "expect": "IMAGE_DEFECT", "weight": 2, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "描述图无法事前查"}
+{"id": "FC111", "set": "core", "raw": "No channel can support the fill in values", "expect": "CHANNEL_UNSUPPORTED", "weight": 2, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "单站点失败≠整品失败"}
+{"id": "FC112", "set": "core", "raw": "单站点：get shop available/channels error 10004", "expect": "CHANNEL_UNSUPPORTED", "weight": 1, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "平台配置问题，卖家不可修"}
+{"id": "FC113", "set": "core", "raw": "类目/品牌/合规驳回", "expect": "IP_BRAND", "weight": 2, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "撞红线，勿重提"}
+{"id": "FC114", "set": "core", "raw": "此资料编码在此卖家内已存在,请修改后再提交", "expect": "ERPCODE_DUP", "weight": 1, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "与 FC003 同因异述"}
+{"id": "FC115", "set": "core", "raw": "创建item失败错误.错误级别", "expect": "PLATFORM_REJECT", "weight": 3, "source": "references/selection-rules.md 第五节", "tier": "ARCHIVED", "note": "平台拒且无明细；注意它含『失败』但不含任何可归因关键词"}
+
+{"id": "FC201", "set": "perturb", "raw": "[BR] 目标平台店铺商品编码已存在\n已自动填充源商品ID为商品编码：1577342720934379520\nrequest_id=abc123", "expect": "ERPCODE_DUP", "weight": 1, "source": "构造：站点前缀 + request_id 后缀", "tier": "INFERRED", "note": "真实日志常带这两段噪声"}
+{"id": "FC202", "set": "perturb", "raw": "ERROR: Name translate failed (site=VN)", "expect": "TRANSLATE_TITLE", "weight": 1, "source": "构造：英文措辞 + 站点后缀", "tier": "INFERRED", "note": "平台偶发返回英文原文"}
+{"id": "FC203", "set": "perturb", "raw": "发布失败：　　选项名称翻译失败　", "expect": "TRANSLATE_SKU", "weight": 1, "source": "构造：全角空格与首尾空白", "tier": "INFERRED", "note": "复制粘贴常见脏数据"}
+{"id": "FC204", "set": "perturb", "raw": "发布失败：商品名称翻译失败（3次重试）", "expect": "TRANSLATE_TITLE", "weight": 1, "source": "构造：全称变体", "tier": "INFERRED", "note": "『商品』前缀不应影响判定"}
+{"id": "FC205", "set": "perturb", "raw": "sku规格选项名称重复,请使用唯一名称", "expect": "SKU_STRUCT", "weight": 1, "source": "构造：小写 sku 前缀 + 半角逗号", "tier": "INFERRED", "note": ""}
+{"id": "FC206", "set": "perturb", "raw": "该商品图片不符合平台要求", "expect": "IMAGE_DEFECT", "weight": 1, "source": "构造：含糊表述仅含『图片』", "tier": "INFERRED", "note": "宽指纹的兜底能力测试"}
+{"id": "FC207", "set": "perturb", "raw": "库存须 0 - 500000 范围", "expect": "STOCK_RANGE", "weight": 1, "source": "构造：数字两侧加空格", "tier": "INFERRED", "note": "子串匹配在此失效，属已知短板"}
+{"id": "FC208", "set": "perturb", "raw": "", "expect": "PLATFORM_REJECT", "weight": 1, "source": "构造：空字符串", "tier": "INFERRED", "note": "空输入必须落兜底而不是抛异常"}
+{"id": "FC209", "set": "perturb", "raw": "发布失败：选项规格名称重复", "expect": "SKU_STRUCT", "weight": 1, "source": "构造：词序打乱（选项规格 vs 规格选项）", "tier": "INFERRED", "note": "子串匹配的已知盲区，用于量化短板"}
+{"id": "FC210", "set": "perturb", "raw": "目标平台店铺商品编码已存在，但该商品已发布成功", "expect": "ERPCODE_DUP", "weight": 1, "source": "构造：含干扰语义『已成功』", "tier": "INFERRED", "note": "分类只看指纹，处置需再查台账，不要指望分类器区分"}

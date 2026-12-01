@@ -1,0 +1,8 @@
+{
+  "_comment": "自检期望。此 case 演示『发布后失败 → 归因 → 动作』，不是守卫拦截。",
+  "mode": "classify",
+  "expect_category": "ERPCODE_DUP",
+  "expect_action": "ROTATE_ERPCODE",
+  "expect_exit": 0,
+  "note": "事前不可见（要等平台先占位），只能失败后处置。"
+}

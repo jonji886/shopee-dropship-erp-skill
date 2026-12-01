@@ -40,17 +40,16 @@ BASE = "https://erp.kuaidizs.cn"
 TIMEOUT = 30
 
 
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from erp_auth import get_token as _auth_get_token, TokenError  # noqa: E402
+
+
 def get_token():
-    tok = os.environ.get("ERP_QNQUERYSTRING", "").strip()
-    if tok:
-        return tok
-    p = pathlib.Path.home() / ".workbuddy" / "secrets" / "erp_qnquerystring"
-    if p.exists():
-        return p.read_text().strip()
-    legacy = pathlib.Path(__file__).parent / "erp_token.txt"
-    if legacy.exists():
-        return legacy.read_text().strip()
-    sys.exit("[err] 找不到 token：设置 ERP_QNQUERYSTRING 或写入 ~/.workbuddy/secrets/erp_qnquerystring")
+    """统一走 erp_auth（对账 + exp gate + 刷新链），不再自己读文件/环境变量。"""
+    try:
+        return _auth_get_token()
+    except TokenError as e:
+        sys.exit(str(e))
 
 
 TOKEN = get_token()

@@ -1,0 +1,64 @@
+{
+  "_comment": "脱敏构造：结构对齐真实 queryDetailByNumIid 返回。场景来自实测——卷材/管材/多尺寸类天然价差超限（35 条失败中价差类 9 条）。价格 2.0~18.0 跨 9 倍，超过 MAX_SPREAD=3。",
+  "numIid": "1580000000000000001",
+  "erpCode": "1051619141140",
+  "title": "自粘防水胶带补漏贴 屋顶裂缝修补丁基胶带",
+  "price": "2.0",
+  "brand": "无品牌",
+  "cid": "122654002",
+  "approveStatus": "onsale",
+  "picUrl": "https://img.example.com/tape-main1.jpg",
+  "itemImgs": [
+    {"created": "2026-10-06 09:00:00", "url": "https://img.example.com/tape-main1.jpg"},
+    {"created": "2026-10-06 09:00:00", "url": "https://img.example.com/tape-main2.jpg"}
+  ],
+  "descImageList": [
+    {"created": "2026-10-06 09:00:00", "url": "https://img.example.com/tape-desc1.jpg"}
+  ],
+  "desc": "<div>detail html</div>",
+  "itemWeight": "0.5",
+  "skus": [
+    {"skuId": "9100000001", "outerId": "T-5", "skuName": "5厘米宽 1米长", "price": "2.0", "quantity": "9999",
+     "picUrl": "https://img.example.com/tape-main1.jpg",
+     "skuAttributesList": [{"pName": "规格", "pid": "1236", "vName": "5厘米宽 1米长", "vid": "5001", "skuPicUrl": "https://img.example.com/tape-main1.jpg"}],
+     "skuSort": 1},
+    {"skuId": "9100000002", "outerId": "T-10", "skuName": "10厘米宽 2米长", "price": "4.5", "quantity": "9999",
+     "picUrl": "https://img.example.com/tape-main1.jpg",
+     "skuAttributesList": [{"pName": "规格", "pid": "1236", "vName": "10厘米宽 2米长", "vid": "5002", "skuPicUrl": "https://img.example.com/tape-main1.jpg"}],
+     "skuSort": 2},
+    {"skuId": "9100000003", "outerId": "T-20", "skuName": "20厘米宽 5米长", "price": "8.8", "quantity": "9999",
+     "picUrl": "https://img.example.com/tape-main2.jpg",
+     "skuAttributesList": [{"pName": "规格", "pid": "1236", "vName": "20厘米宽 5米长", "vid": "5003", "skuPicUrl": "https://img.example.com/tape-main2.jpg"}],
+     "skuSort": 3},
+    {"skuId": "9100000004", "outerId": "T-50", "skuName": "50厘米宽 10米长", "price": "12.0", "quantity": "9999",
+     "picUrl": "https://img.example.com/tape-main2.jpg",
+     "skuAttributesList": [{"pName": "规格", "pid": "1236", "vName": "50厘米宽 10米长", "vid": "5004", "skuPicUrl": "https://img.example.com/tape-main2.jpg"}],
+     "skuSort": 4},
+    {"skuId": "9100000005", "outerId": "T-100", "skuName": "100厘米宽 10米长", "price": "15.0", "quantity": "9999",
+     "picUrl": "https://img.example.com/tape-main2.jpg",
+     "skuAttributesList": [{"pName": "规格", "pid": "1236", "vName": "100厘米宽 10米长", "vid": "5005", "skuPicUrl": "https://img.example.com/tape-main2.jpg"}],
+     "skuSort": 5},
+    {"skuId": "9100000006", "outerId": "T-100B", "skuName": "100厘米宽 20米长 整卷", "price": "18.0", "quantity": "9999",
+     "picUrl": "https://img.example.com/tape-main2.jpg",
+     "skuAttributesList": [{"pName": "规格", "pid": "1236", "vName": "100厘米宽 20米长 整卷", "vid": "5006", "skuPicUrl": "https://img.example.com/tape-main2.jpg"}],
+     "skuSort": 6}
+  ],
+  "skuPropertyList": [
+    {"propertyId": "1236", "propertyName": "规格", "propertyValueInfoList": [
+      {"valueId": "5001", "valueName": "5厘米宽 1米长", "url": "https://img.example.com/tape-main1.jpg"},
+      {"valueId": "5002", "valueName": "10厘米宽 2米长", "url": "https://img.example.com/tape-main1.jpg"},
+      {"valueId": "5003", "valueName": "20厘米宽 5米长", "url": "https://img.example.com/tape-main2.jpg"},
+      {"valueId": "5004", "valueName": "50厘米宽 10米长", "url": "https://img.example.com/tape-main2.jpg"},
+      {"valueId": "5005", "valueName": "100厘米宽 10米长", "url": "https://img.example.com/tape-main2.jpg"},
+      {"valueId": "5006", "valueName": "100厘米宽 20米长 整卷", "url": "https://img.example.com/tape-main2.jpg"}
+    ]}
+  ],
+  "itemAttributes": [
+    {"propertyId": "21292", "propertyName": "品牌", "propertyValueInfoList": [{"valueName": "无品牌"}]}
+  ],
+  "itemSourceLinks": [
+    {"sourceLink": "https://detail.1688.com/offer/1051619141140.html", "sourceNumIid": "1051619141140", "sourcePlatform": "1688"}
+  ],
+  "sourcePlatform": "1688",
+  "sourceType": "1"
+}

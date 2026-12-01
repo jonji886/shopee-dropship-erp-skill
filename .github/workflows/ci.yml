@@ -1,0 +1,57 @@
+name: ci
+
+# 门禁的意义：让「测试全绿」「指标没漂」这两句话从作者的自述变成可复现的事实。
+# 任何一项失败都阻断合并——包括归因评测掉到门槛以下（那是真的功能退化）。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 是硬下限（tomllib）；不加更多版本是为了让门禁跑得够快。
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 规则配置校验
+        run: python scripts/rules_loader.py check
+
+      - name: 单元与集成测试
+        run: python -m pytest --basetemp=.pytest_tmp/ci
+
+      - name: 归因质量评测（门槛 core accuracy >= 95%）
+        run: python scripts/eval_classify.py --md eval/report.md --json eval/report.json --min-core 0.95
+
+      - name: 文档与指标一致性
+        run: python scripts/metrics.py check
+
+      - name: 离线演示自检（零网络零凭证）
+        run: python scripts/demo_offline.py --all
+
+      - name: 上传评测报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-py${{ matrix.python-version }}
+          path: |
+            eval/report.md
+            eval/report.json
+          if-no-files-found: warn

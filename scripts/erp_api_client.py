@@ -59,7 +59,11 @@ _ADVICE_RULES = [
     (("规格之间价格比例不能大于7倍",), "整品失败",
      "SKU规格价差超限（卷材/管材/多尺寸类天然如此）。不要删SKU硬救，直接弃用该品，换同品类单规格offer或换新品类重采；选品阶段按 selection-rules 第一节第9条提前剔除"),
     (("规格选项名称重复", "层变体选项重复"), "单站点",
-     "该站点SKU规格名/层变体名重复，仅影响这一个站点；其余站点成功即整品成功。要补该站点需在编辑里把规格名改唯一后重提"),
+     "该站点SKU规格名/层变体名重复，仅影响这一个站点；其余站点成功即整品成功。中文原名唯一仍报此错=机翻后撞名，跑 fix_sku_names.py --unique-suffix 重发；单站点可忽略"),
+    (("注册ID", "注册ID”属性为必填"), "单站点",
+     "BR 站本地强制资质字段（2026-12-01 实测：发饰类 6/7 站成功后 BR 独败）。无真实注册号勿伪造；接受单站点失败或补资质后重提"),
+    (("图片数量不等于", "映像数量不等于"), "整品失败",
+     "同层级变体图混用（部分选项有图部分没图）。prepublish_guard variant_pic_partial 已前移拦截；修：删占位SKU或补齐变体图后重发"),
     (("最多支持2层tier_variations", "tier_variations"), "可重试",
      "规格层级超过Shopee上限(2层tier_variations)。编辑里删减/合并规格层级到2层内后重提；改不了则弃品换单规格offer"),
     (("映像编号不等于", "全局层选项映像不等于第一层"), "可重试",
@@ -104,7 +108,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from erp_auth import (SECRETS_DIR, SECRETS_FILE as TOKEN_FILE,  # noqa: E402,F401
                       LEGACY_TOKEN_FILE, EXP_BUFFER, decode_jwt, token_remaining,
                       token_state, save_token as _save_token,
-                      fmt_remaining as _fmt_rem, TokenError)  # noqa: E402
+                      fmt_remaining as _fmt_rem, TokenError, TokenManager,
+                      TokenConflictError, probe_token, browser_candidates)  # noqa: E402
 
 _ACTIVE_TOKEN = None  # gate 解析出的有效 token，本次运行内最高优先级（避免 env 过期 token 遮蔽刷新结果）
 
@@ -186,35 +191,41 @@ def refresh_from_browser():
 
 
 def ensure_token(args):
-    """所有 ERP 命令前置：保证手里有未过期 token；否则尝试浏览器刷新，失败则清晰中止。"""
+    """所有 ERP 命令前置：对账 → exp gate → 服务端探活 → 必要时强制刷新。
+
+    exp 未到不等于服务端仍认。703 时 invalidate + force_refresh，绝不拿同一个
+    失效 token 重试；账号冲突直接停下。
+    """
     global _ACTIVE_TOKEN
-    tok = _load_token_raw(args)
-    state, rem = token_state(tok)
-    if state == "valid":
-        _ACTIVE_TOKEN = tok
-        return tok
-    if state == "expiring":
-        if rem is not None and rem < EXP_BUFFER:
-            print(f"[erp][token] 将在 {_fmt_rem(rem)} 后过期，尝试从浏览器刷新...")
-            fresh = refresh_from_browser()
-            if fresh:
-                _save_token(fresh)
-                _ACTIVE_TOKEN = fresh
-                print(f"[erp][token] 已从浏览器刷新，剩余 {_fmt_rem(token_remaining(fresh))}")
-                return fresh
-            print(f"[erp][警告] 浏览器刷新失败，仍用当前 token（剩余 {_fmt_rem(rem)}）")
-        _ACTIVE_TOKEN = tok
-        return tok
-    # missing / expired / unknown(无exp)
-    print(f"[erp][token] 状态={state}，尝试从浏览器重新抓取...")
-    fresh = refresh_from_browser()
-    if fresh:
-        _save_token(fresh)
-        _ACTIVE_TOKEN = fresh
-        print(f"[erp][token] 已从浏览器刷新，剩余 {_fmt_rem(token_remaining(fresh))}")
-        return fresh
-    print(_REFRESH_GUIDE)
-    sys.exit(2)
+    tm = TokenManager(token=(getattr(args, "token", "") or "").strip(),
+                      refresh_hook=refresh_from_browser, verbose=True)
+    try:
+        tok = tm.get()
+    except TokenConflictError as e:
+        print(f"[erp][token] 已中止：{e}", file=sys.stderr)
+        sys.exit(3)
+    except TokenError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(2)
+
+    verdict, detail = probe_token(tok)
+    if verdict == "invalid":
+        print(f"[erp][token] 服务端判定 token 失效（{detail}），强制刷新...", file=sys.stderr)
+        tm.invalidate()
+        try:
+            tok = tm.get(force_refresh=True)
+        except TokenError as e:
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        verdict2, detail2 = probe_token(tok)
+        if verdict2 == "invalid":
+            print(f"[erp][token] 刷新后服务端仍拒绝（{detail2}）。请重新登录 ERP。", file=sys.stderr)
+            sys.exit(2)
+    elif verdict == "unknown":
+        # 网络/非鉴权类错误不能据此判定 token 失效，放行由真实请求兜底
+        print(f"[erp][token] 探活结果未知（{detail}），继续由业务请求校验", file=sys.stderr)
+    _ACTIVE_TOKEN = tok
+    return tok
 
 
 def _now_str():
@@ -439,8 +450,47 @@ def cmd_token(args):
         print(json.dumps(payload, ensure_ascii=False, indent=1))
         exp_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp)) if exp else "?"
         print(f"[erp] exp={exp} ({exp_str} UTC+8) 剩余={_fmt_rem(token_remaining(tok))}")
+    elif args.action == "status":
+        tm = TokenManager()
+        tok, src = tm._load_raw()  # 只查看，不触发自动对账/写盘
+        payload, exp = decode_jwt(tok)
+        st, rem = token_state(tok)
+        exp_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp)) if exp else "?"
+        print("[erp] token status")
+        print(f"  source        : {src}")
+        print(f"  state         : {st} ({_fmt_rem(rem)})")
+        print(f"  userId        : {(payload or {}).get('userId', '?')}")
+        print(f"  exp           : {exp_str} UTC+8")
+        browser = browser_candidates()
+        print(f"  browser       : {len(browser)} 个有效 token")
+        if browser:
+            _bexp, btok, bpayload = browser[0]
+            print(f"  browser userId: {bpayload.get('userId', '?')}")
+            print(f"  与本地一致    : {'是' if btok == tok else '否（浏览器已更新）'}")
+        verdict, detail = probe_token(tok)
+        print(f"  服务端探活    : {verdict} ({detail})")
+    elif args.action == "sync":
+        tm = TokenManager(refresh_hook=refresh_from_browser)
+        try:
+            tok, note = tm.reconcile_browser(force=True)
+        except TokenConflictError as e:
+            if not getattr(args, "force", False):
+                print(f"[erp] {e}\n确认切换账号请加 --force", file=sys.stderr)
+                sys.exit(3)
+            browser = browser_candidates()
+            if not browser:
+                sys.exit("[erp] 浏览器无有效 token，无法强制同步")
+            tok = browser[0][1]
+            _save_token(tok)
+            note = "forced-switch"
+        st, rem = token_state(tok)
+        print(f"[erp] token sync: {note}")
+        print(f"[erp] 状态={st} 剩余={_fmt_rem(rem)}")
+        if st in ("missing", "expired"):
+            print(_REFRESH_GUIDE)
+            sys.exit(2)
     else:
-        print("用法: token --set <token> | --check | --decode")
+        print("用法: token set --token <token> | check | decode | status | sync [--force]")
 
 
 def _pick(row, *keys):
@@ -942,9 +992,10 @@ def main():
     p = argparse.ArgumentParser(description="快递助手ERP 只读接口客户端")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pt = sub.add_parser("token", help="token 管理（set/check/decode）")
-    pt.add_argument("action", choices=["set", "check", "decode"])
+    pt = sub.add_parser("token", help="token 管理（set/check/decode/status/sync）")
+    pt.add_argument("action", choices=["set", "check", "decode", "status", "sync"])
     pt.add_argument("--token", default="")
+    pt.add_argument("--force", action="store_true", help="sync 时确认切换 ERP 账号")
 
     pi = sub.add_parser("items", help="公共采集箱列表")
     pi.add_argument("--page", type=int, default=1)

@@ -1,0 +1,7 @@
+{
+  "_comment": "自检期望。demo 跑完会比对，不一致则退出码非 0。",
+  "mode": "guard",
+  "expect_fail_codes": ["price_spread"],
+  "expect_exit": 1,
+  "note": "卷材类天然价差超限，换 offer 无效，选品阶段就该剔除（SPEC_2D 词表）。"
+}

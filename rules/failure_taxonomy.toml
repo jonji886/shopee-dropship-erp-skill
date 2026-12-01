@@ -1,0 +1,247 @@
+# 失败归因分类表（唯一真源）
+#
+# 用途：把 ERP / Shopee 返回的失败原文映射到「一个可执行动作」，而不是一句解释。
+# 匹配语义：按本文件 [[category]] 的**书写顺序**从小到大，第一条 fingerprint 命中即返回（decide-once，不做多标签）。
+# 因此更特异的关键词必须写在上方（例：选项名称翻译失败必须早于名称翻译失败）。
+#
+# 字段：
+#   id            稳定标识，台账 root_cause 列存这个值，改了要写迁移
+#   label         人读名称
+#   severity      整品失败 / 单站点 / 可重试 / 可忽略
+#   action        执行动作码，见 scripts/classify_failure.py:ACTIONS
+#   auto_fixable  该动作能否由脚本自动完成（false 时必须有 needs_human 说明）
+#   risk          写操作风险级，对齐 repair_safety.RISK_LEVELS（A 只读/B 可逆写/C 高危写）
+#   fingerprints  子串匹配（非正则，故意用子串：机翻文本标点/空格不稳定，正则易碎）
+#   playbook      处置步骤，给人看也给学生模型看
+#   evidence      该条来自哪次实测，便于追溯
+#
+version = 1
+updated_at = "2026-12-01"
+source_of_truth = "scripts/classify_failure.py 只做匹配执行，规则一律改本文件"
+
+# ---------------------------------------------------------------- 编码类
+[[category]]
+id = "ERPCODE_DUP"
+label = "商品编码重复（同卖家已存在）"
+severity = "整品失败"
+action = "ROTATE_ERPCODE"
+auto_fixable = true
+risk = "B"
+fingerprints = [
+  "店铺商品编码已存在",
+  "资料编码在此卖家内已存在",
+  "商品编码已存在",
+]
+playbook = """
+① 先查该货源ID历史记录：已有 success → 说明已上架，不要再铺；
+② 仅残留占位 → 用 updateErpItemByNumIid 把 erpCode 加后缀轮换（<offerId>-2/-3/-4）后重提；
+③ 每换一次码都会再次占位，不能无限轮换，最终需在 Shopee 后台清理残留；
+④ 同批先修完结构再换码，避免「结构修好了但编码已被上次失败占用」的二次冲突。
+"""
+evidence = "2026-11 实测；本地留存失败记录中出现 7 条"
+
+# ---------------------------------------------------------------- 数值类
+[[category]]
+id = "STOCK_RANGE"
+label = "库存数值越界"
+severity = "可重试"
+action = "RESET_STOCK_SOURCE"
+auto_fixable = true
+risk = "B"
+fingerprints = [
+  "库存须 0-500000",
+  "库存应在0-500000",
+  "型号的库存应在",
+  "库存应在 0-500000",
+]
+playbook = """
+铺货配置改回「使用商品来源」，不手填数值（Shopee 上限 500000，1688 原值常为 9 位数）。
+铺货前 prepublish_guard 关卡 3 已可拦，无需等失败。
+"""
+evidence = "2026-10 实测 7~11 条"
+
+[[category]]
+id = "PRICE_GAP"
+label = "规格价差超过平台上限"
+severity = "整品失败"
+action = "DISCARD_OFFER"
+auto_fixable = false
+risk = "A"
+fingerprints = [
+  "规格之间价格比例",
+  "价格比例不能大于7倍",
+  "价格比例不能大于 7",
+]
+playbook = """
+1688 货源 SKU 规格价差超限（卷材/管材/多尺寸类天然如此）。
+不要在 ERP 里逐个删 SKU（操作复杂且易出错），直接弃用该品，换同品类单规格 offer。
+选品阶段按 selection-rules 第一节第 9 条提前剔除（SPEC_2D 词表已代码化）。
+"""
+evidence = "2026-10 实测 9 条；已验证换 offer 无效（品类特性）"
+
+# ---------------------------------------------------------------- 结构类
+[[category]]
+id = "SKU_STRUCT"
+label = "多规格 SKU 结构异常"
+severity = "整品失败"
+action = "REPAIR_SKU_STRUCT"
+auto_fixable = true
+risk = "B"
+fingerprints = [
+  "规格选项名称重复",
+  "选项规格名称重复",
+  "名称重复",
+  "层变体选项重复",
+  "图片数量不等于层级变体选项",
+  "层级变体选项的图片数量",
+  "最多支持2层tier_variations",
+  "tier_variations",
+  "映像编号不等于",
+  "全局层选项映像不等于",
+  "TierIndex",
+]
+playbook = """
+按指纹细分三种处置，别一律重建（重建 5~6 轮都可能失败）：
+① 规格名重复 → fix_sku_names.py --unique-suffix（机翻撞名，加唯一后缀）；
+② 层级超 2 层 → repair_erp_item.py --mode single_tier（必须同步清 skuPropertyList）；
+③ 映像编号错误 → 先试 repair_erp_item.py --mode unify_pic（变体三图统一主图），不要直接重建变体结构；
+④ 同属性混入异类 SKU（除尘纸混拖把）→ 删 SKU 无效，换纯品类 offer。
+"""
+evidence = "2026-10 实测 36 条规格名重复 + 变体映像类；unify_pic 一次通过"
+
+# ---------------------------------------------------------------- 图片类
+[[category]]
+id = "IMAGE_DEFECT"
+label = "图片缺陷（占位图/宽高比/高度越界/404）"
+severity = "可重试"
+action = "RECOLLECT_OR_SWAP"
+auto_fixable = true
+risk = "B"
+fingerprints = [
+  "图像比率超出限制",
+  "图像极其有限",
+  "sorry.com",
+  "产品描述图像高度应在",
+  "图像高度应在",
+  "未找到url",
+  "404客户端错误",
+  "图片",
+]
+playbook = """
+① 主图：prepublish_guard 关卡 2 可事前查（sorry/小图/404），重采刷新即可，不是商品问题；
+② 宽高比超限：repair_erp_item.py --mode fix_imgs 删除超窄长图后重提；
+③ 描述图/详情图：接口取不到、无法事前查；collect 幂等不刷新图片数据，重采无效 → 直接换同款另一 offer。
+"""
+evidence = "2026-10 实测 5 条防盗链 + 12 条宽高比/占位图"
+
+# ---------------------------------------------------------------- 属性类
+[[category]]
+id = "ATTR_REQUIRED"
+label = "必填属性缺失"
+severity = "可重试"
+action = "FILL_ATTR_OR_DISCARD"
+auto_fixable = false
+risk = "B"
+fingerprints = [
+  "属性为必填项",
+  "注册ID",
+  "商品规格属性不能为空",
+]
+playbook = """
+① 站级资质字段（BR「注册ID」）：无真实注册号勿伪造；接受单站点失败或补资质后重提；
+② 商品规格属性为空：SKU=0 的纯单规格款 → 不要硬铺，换有变体的同类 offer；
+③ 其余补属性后重提。
+"""
+evidence = "2026-12-01 实测：发饰类 6/7 站成功后 BR 独败，17 条"
+
+# ---------------------------------------------------------------- 翻译类（顺序敏感：SKU 必须先于 TITLE）
+[[category]]
+id = "TRANSLATE_SKU"
+label = "规格选项名称翻译失败"
+severity = "单站点"
+action = "RENAME_SKU"
+auto_fixable = true
+risk = "B"
+fingerprints = [
+  "选项名称翻译失败",
+  "选项名称翻译",
+]
+playbook = """
+规格名机翻后撞名或超长被截断。跑 fix_sku_names.py --unique-suffix 加唯一后缀后重发。
+若单站点失败其余站成功，可不处理。
+"""
+evidence = "2026-12-01 实测 3 条"
+
+[[category]]
+id = "TRANSLATE_TITLE"
+label = "商品名称翻译失败"
+severity = "单站点"
+action = "SHORTEN_TITLE"
+auto_fixable = true
+risk = "B"
+fingerprints = [
+  "名称翻译失败",
+  "Name translate failed",
+]
+playbook = """
+标题过长（>45 字符）或含机翻无法处理的词，VN 站高发。
+先用 clean_title.py 剔除平台名与行话前缀，再用 llm_title_rewrite.py 缩短到 45 字符内。
+"""
+evidence = "2026-12-01 实测 28 条（最高频单项）"
+
+# ---------------------------------------------------------------- 平台侧
+[[category]]
+id = "CHANNEL_UNSUPPORTED"
+label = "站点/渠道不支持"
+severity = "可忽略"
+action = "IGNORE_SITE"
+auto_fixable = true
+risk = "A"
+fingerprints = [
+  "channels error 10004",
+  "No channel can support",
+  "can support the fill in values",
+]
+playbook = """
+平台该渠道/类目配置问题，非卖家可修。单站点失败 ≠ 整品失败，其余站点成功即整品成功。
+记录被拒站点，不要重提。
+"""
+evidence = "2026-10 实测"
+
+[[category]]
+id = "IP_BRAND"
+label = "品牌/类目/合规驳回"
+severity = "整品失败"
+action = "DISCARD_OFFER"
+auto_fixable = false
+risk = "A"
+fingerprints = [
+  "品牌",
+  "brand",
+  "类目",
+  "侵权",
+  "违规",
+  "禁售",
+]
+playbook = """
+大概率撞选品红线或品牌授权。剔除该品，勿重复提交（重提只会累计违规分）。
+选品阶段 select_gate / prepublish_guard 第 9 条已可前移拦截（含 SKU 名里的 IP 词）。
+"""
+evidence = "2026-10 实测；1003959241123 品标题干净但 SKU 名含 IP"
+
+# ---------------------------------------------------------------- 兜底（必须放最后）
+[[category]]
+id = "PLATFORM_REJECT"
+label = "平台拒绝且未给明细（含空原因）"
+severity = "可重试"
+action = "MANUAL_TRIAGE"
+auto_fixable = false
+risk = "A"
+fingerprints = []
+needs_human = "接口未返回可归因文本，无法自动判定。打开 ERP 发布记录页面查该货源ID的站点级状态再归因；勿盲目重提（重提会再次占位编码）。"
+playbook = """
+① 人工查 ERP 发布记录页站点级状态；
+② 归因结论必须回写到本文件（新增 fingerprint）或台账 root_cause；
+③ 累计 3 次仍无法归因 → 升级为流程问题，不要继续重试。
+"""
+evidence = "2026-11 实测 3 条（占 6.4%）"

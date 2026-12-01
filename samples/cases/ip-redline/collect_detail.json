@@ -1,0 +1,60 @@
+{
+  "_comment": "脱敏构造：结构对齐真实 queryDetailByNumIid 返回（erp_probe/detail.json，2026-11-26 实测）。场景来自实测 1003959241123——标题干净但 SKU 名带 IP 形象，导致白跑一轮 collect+distribute。店铺名/链接/图片均替换为 example.com。",
+  "numIid": "1577342720934379520",
+  "erpCode": "1003959241123",
+  "title": "无纺布抽屉分隔收纳盒 衣柜整理袋 桌面杂物分类盒",
+  "price": "5.5",
+  "brand": "无品牌",
+  "cid": "122654001",
+  "approveStatus": "onsale",
+  "picUrl": "https://img.example.com/ip-case-main1.jpg",
+  "itemImgs": [
+    {"created": "2026-09-02 10:11:12", "url": "https://img.example.com/ip-case-main1.jpg"},
+    {"created": "2026-09-02 10:11:12", "url": "https://img.example.com/ip-case-main2.jpg"},
+    {"created": "2026-09-02 10:11:12", "url": "https://img.example.com/ip-case-main3.jpg"}
+  ],
+  "descImageList": [
+    {"created": "2026-09-02 10:11:12", "url": "https://img.example.com/ip-case-desc1.jpg"}
+  ],
+  "desc": "<div>detail html</div>",
+  "itemWeight": "0.3",
+  "skus": [
+    {"skuId": "9000000001", "outerId": "IP-A", "skuName": "哆啦A梦蓝 中号", "price": "5.5", "quantity": "9999",
+     "picUrl": "https://img.example.com/ip-case-main1.jpg",
+     "skuAttributesList": [
+       {"pName": "颜色", "pid": "3216", "vName": "哆啦A梦蓝", "vid": "3001", "skuPicUrl": "https://img.example.com/ip-case-main1.jpg"},
+       {"pName": "规格", "pid": "1236", "vName": "中号", "vid": "4001"}
+     ], "skuSort": 1},
+    {"skuId": "9000000002", "outerId": "IP-B", "skuName": "米白 中号", "price": "5.8", "quantity": "9999",
+     "picUrl": "https://img.example.com/ip-case-main2.jpg",
+     "skuAttributesList": [
+       {"pName": "颜色", "pid": "3216", "vName": "米白", "vid": "3002", "skuPicUrl": "https://img.example.com/ip-case-main2.jpg"},
+       {"pName": "规格", "pid": "1236", "vName": "中号", "vid": "4001"}
+     ], "skuSort": 2},
+    {"skuId": "9000000003", "outerId": "IP-C", "skuName": "浅灰 大号", "price": "7.5", "quantity": "9999",
+     "picUrl": "https://img.example.com/ip-case-main3.jpg",
+     "skuAttributesList": [
+       {"pName": "颜色", "pid": "3216", "vName": "浅灰", "vid": "3003", "skuPicUrl": "https://img.example.com/ip-case-main3.jpg"},
+       {"pName": "规格", "pid": "1236", "vName": "大号", "vid": "4002"}
+     ], "skuSort": 3}
+  ],
+  "skuPropertyList": [
+    {"propertyId": "3216", "propertyName": "颜色", "propertyValueInfoList": [
+      {"valueId": "3001", "valueName": "哆啦A梦蓝", "url": "https://img.example.com/ip-case-main1.jpg"},
+      {"valueId": "3002", "valueName": "米白", "url": "https://img.example.com/ip-case-main2.jpg"},
+      {"valueId": "3003", "valueName": "浅灰", "url": "https://img.example.com/ip-case-main3.jpg"}
+    ]},
+    {"propertyId": "1236", "propertyName": "规格", "propertyValueInfoList": [
+      {"valueId": "4001", "valueName": "中号", "url": ""},
+      {"valueId": "4002", "valueName": "大号", "url": ""}
+    ]}
+  ],
+  "itemAttributes": [
+    {"propertyId": "21292", "propertyName": "品牌", "propertyValueInfoList": [{"valueName": "无品牌"}]}
+  ],
+  "itemSourceLinks": [
+    {"sourceLink": "https://detail.1688.com/offer/1003959241123.html", "sourceNumIid": "1003959241123", "sourcePlatform": "1688"}
+  ],
+  "sourcePlatform": "1688",
+  "sourceType": "1"
+}

@@ -21,19 +21,41 @@ import os
 import sys
 import glob
 import json
+import re
 import time
 import struct
 import base64
 import argparse
 import urllib.request
 
-CHROME_BASE = os.path.expanduser(
-    "~/Library/Application Support/Google/Chrome/Default"
-)
-SESSION_DIRS = [
-    os.path.join(CHROME_BASE, "Session Storage"),
-]
+CHROME_USER_DATA = os.path.expanduser("~/Library/Application Support/Google/Chrome")
+CHROME_BASE = os.path.join(CHROME_USER_DATA, "Default")  # 兼容旧引用
+SESSION_DIRS = [os.path.join(CHROME_BASE, "Session Storage")]
+# 2026-12-01 实测：ERP 前端把 JWT 挪到了 localStorage 的 templateUserToken 键
+# （Local Storage/leveldb，erp.kuaidizs.cn 命名空间），sessionStorage 的
+# qnquerystring 已不再写入。两条链路都扫，取到的都是同一个 qnquerystring 头值。
+LOCAL_DIRS = [os.path.join(CHROME_BASE, "Local Storage", "leveldb")]
 TOKEN_KEY = "qnquerystring"
+LOCAL_TOKEN_KEY = "templateUserToken"
+_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")
+
+
+def profile_bases():
+    """所有 Chrome profile（Default + Profile *），不写死只扫 Default。"""
+    bases = [CHROME_BASE]
+    for p in sorted(glob.glob(os.path.join(CHROME_USER_DATA, "Profile *"))):
+        if os.path.isdir(p) and p not in bases:
+            bases.append(p)
+    return [b for b in bases if os.path.isdir(b)]
+
+
+def store_dirs():
+    """所有 profile 的 Session Storage + Local Storage/leveldb。"""
+    out = []
+    for base in profile_bases():
+        out.append(os.path.join(base, "Session Storage"))
+        out.append(os.path.join(base, "Local Storage", "leveldb"))
+    return out
 # shopee 版落位：erp_api_client.py 的 secrets 直读路径（600，不随 skill 同步/提交）
 TOKEN_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 BASE_URL = "https://erpg.kuaidizs.cn"  # --check 鉴权探活用的 erpg 域（tiktok 侧实测组合）
@@ -186,8 +208,14 @@ def decode_value(raw):
 
 
 def grab_tokens(src_dirs=None):
-    """返回 [(mtime, token), ...]，按新到旧排序"""
-    src_dirs = src_dirs or SESSION_DIRS
+    """返回 [(mtime, token), ...]，按新到旧排序。
+
+    两条取法：① 已知键名（qnquerystring / templateUserToken）保持原行为；
+    ② 兜底：erp 域名命名空间下任意值里形如 JWT 且 payload 带 iss/userId 的串
+    —— 前端再改键名也不会断。是否仍有效由 erp_auth.probe_token 服务端确认。
+    """
+    src_dirs = src_dirs or store_dirs()
+    keys = (TOKEN_KEY.encode(), LOCAL_TOKEN_KEY.encode())
     found = {}
     for d in src_dirs:
         if not os.path.isdir(d):
@@ -196,12 +224,24 @@ def grab_tokens(src_dirs=None):
         for f in files:
             gen = iter_log_kv if f.endswith(".log") else iter_ldb_kv
             try:
+                mtime = os.path.getmtime(f)
                 for key, val in gen(f):
-                    if TOKEN_KEY.encode() not in key:
+                    key_hit = any(k in key for k in keys)
+                    erp_ns = b"kuaidizs" in key.lower()
+                    if not key_hit and not erp_ns:
                         continue
-                    tok = decode_value(val).strip()
-                    if tok.startswith("eyJ") and tok.count(".") == 2:
-                        found[tok] = max(found.get(tok, 0), os.path.getmtime(f))
+                    # localStorage 的值带 \\x01 编码标志前缀，需剥掉
+                    text = decode_value(val).strip().lstrip("\x01").strip()
+                    if key_hit and text.startswith("eyJ") and text.count(".") == 2:
+                        found[text] = max(found.get(text, 0), mtime)
+                        continue
+                    if not erp_ns:
+                        continue
+                    for tok in _JWT_RE.findall(text):
+                        pl = jwt_payload(tok)
+                        if not pl or (pl.get("iss") != "jwt_auth0" and "userId" not in pl):
+                            continue
+                        found[tok] = max(found.get(tok, 0), mtime)
             except Exception:
                 continue
     return sorted(((m, t) for t, m in found.items()), reverse=True)

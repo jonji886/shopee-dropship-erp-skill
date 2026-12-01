@@ -27,7 +27,8 @@ import time
 import urllib.error
 import urllib.request
 
-from erp_auth import TokenManager, TokenError, REFRESH_GUIDE  # noqa: F401
+from erp_auth import (TokenManager, TokenError, TokenConflictError,  # noqa: F401
+                      REFRESH_GUIDE, probe_token)
 
 BASE = "https://erp.kuaidizs.cn"
 HEADERS = {
@@ -140,7 +141,7 @@ class ERPClient:
 
     def __init__(self, base=BASE, tm=None, timeout=30, connect_timeout=10,
                  min_interval=1.0, max_retries=3, backoff=(2, 4, 8),
-                 jitter=0.5, logger=None, verbose=False, opener=None):
+                 jitter=0.5, logger=None, verbose=False, opener=None, verify_hook=None):
         self.base = base
         self.tm = tm or TokenManager()
         self.timeout = timeout
@@ -151,6 +152,8 @@ class ERPClient:
         self.logger = logger
         self.verbose = verbose
         self.opener = opener or urllib.request.urlopen  # 测试注入口
+        self.verify_hook = verify_hook  # 服务端鉴权探针；None=不探活（测试可关）
+        self._verified_token = None    # 同 token 只探一次
         self._last = 0.0
         self.stats = {"calls": 0, "retries": 0, "throttled": 0, "write_blocked_retry": 0}
 
@@ -197,9 +200,33 @@ class ERPClient:
         """
         try:
             token = self.tm.get()
+        except TokenConflictError as e:
+            # 换账号必须停下，不能归类成"过期"让人误以为刷新就能解决
+            return ErpResult(False, error_type=AUTH_FAILED, error_message=sanitize(str(e)),
+                             retryable=False)
         except TokenError as e:
             return ErpResult(False, error_type=AUTH_EXPIRED, error_message=str(e),
                              retryable=False)
+
+        # 服务端探活：exp 只做快速排除，真正可用由服务端确认；进程内同 token 只探一次
+        if self.verify_hook and self._verified_token != token:
+            try:
+                verdict, detail = self.verify_hook(token)
+            except Exception:
+                verdict, detail = "unknown", "probe_error"
+            if verdict == "invalid":
+                self.tm.invalidate()
+                try:
+                    token = self.tm.get(force_refresh=True)
+                    verdict2, detail2 = self.verify_hook(token)
+                    if verdict2 == "invalid":
+                        return ErpResult(False, error_type=AUTH_EXPIRED, error_code=detail2,
+                                         error_message="服务端探活拒绝 token（刷新后仍 703）",
+                                         retryable=False)
+                except TokenError as e:
+                    return ErpResult(False, error_type=AUTH_EXPIRED, error_message=sanitize(str(e)),
+                                     retryable=False)
+            self._verified_token = token
         limit = self.max_retries if retries is None else retries
         attempt = 0
         auth_retried = False
@@ -261,11 +288,15 @@ class ERPClient:
                     attempt += 1
                     continue
             if etype == AUTH_EXPIRED:
-                # 一次 token 刷新机会（刷新链由 tm.refresh_hook 提供，不绕登录）
+                # 服务端 703：先作废本地缓存再刷新。旧 get() 见 exp 未到会返回同一个
+                # token，导致"重试"必然再次 703 —— 这是 2026-12-01 修掉的核心 bug。
+                # 写请求不重放提交由 read_only=False 的调用方/台账负责，这里只换 token。
                 if not auth_retried:
                     auth_retried = True
                     try:
-                        token = self.tm.get()
+                        self.tm.invalidate()
+                        token = self.tm.get(force_refresh=True)
+                        self._verified_token = token
                         continue
                     except TokenError:
                         pass
@@ -333,26 +364,24 @@ def make_erp_post(client, path_for_recoverability=None):
 _default_client = None
 
 
-def get_default_client(refresh_hook=None, **kw):
-    """进程级默认客户端（token 走统一优先级；刷新链注入本机 Chrome 扫描，与
-    erp_api_client 原行为对齐——扫描失败抛 TokenError 交人工，不绕登录）。"""
+def get_default_client(refresh_hook=None, verify_hook=None, **kw):
+    """进程级默认客户端。
+
+    注入两条链：refresh_hook 从浏览器取新 token；verify_hook 让服务端确认 token
+    当前真的可用（exp 未到不代表没被吊销）。两者都不绕登录，失败交人工。
+    """
     global _default_client
     if _default_client is None:
         if refresh_hook is None:
             def refresh_hook():
-                # 本机 Chrome 落盘扫描（erp_api_client 原刷新链），取 exp 最晚的有效 token
                 try:
-                    import erp_token_grab
-                    from erp_auth import token_state
-                    now = time.time()
-                    alive = []
-                    for _mtime, tok in erp_token_grab.grab_tokens():
-                        state, rem = token_state(tok)
-                        if state in ("valid", "expiring") and rem and rem > 0:
-                            alive.append((rem, tok))
-                    return max(alive)[1] if alive else None
+                    from erp_auth import browser_candidates
+                    browser = browser_candidates()
+                    return browser[0][1] if browser else None  # exp 最大
                 except Exception:
                     return None
+        if verify_hook is None:
+            verify_hook = probe_token
         tm = TokenManager(refresh_hook=refresh_hook)
-        _default_client = ERPClient(tm=tm, **kw)
+        _default_client = ERPClient(tm=tm, verify_hook=verify_hook, **kw)
     return _default_client

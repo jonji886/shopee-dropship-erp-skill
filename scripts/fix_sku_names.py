@@ -212,15 +212,24 @@ def fix_one(num_iid, dry_run=False, unique_suffix=False):
     if st != 200 or not resp.get("success"):
         return {"numIid": num_iid, "erpCode": dto.get("erpCode"), "ok": False,
                 "changed": True, "msg": f"update失败: {json.dumps(resp, ensure_ascii=False)[:200]}"}
-    time.sleep(2)
-    chk = query_detail(num_iid)
+    # 2026-12-01 实测：updateErpItemByNumIid 落库有延迟，2s 回读仍是旧值
+    # 会误判「写未生效」并把上层编排（recollect_republish）卡在 BLOCKED。
+    # 改为轮询回读（最多 4 次 / 约 24s），只有持续未变才判失败。
+    chk, chk_renames = None, {}
+    for _ in range(4):
+        time.sleep(6)
+        chk = query_detail(num_iid)
+        if chk is None:
+            continue
+        _, chk_renames = plan_fix(chk, unique_suffix=unique_suffix)
+        if not chk_renames:
+            break
     if chk is None:
         return {"numIid": num_iid, "erpCode": dto.get("erpCode"), "ok": False,
                 "changed": True, "msg": "提交成功但回读失败"}
-    _, chk_renames = plan_fix(chk, unique_suffix=unique_suffix)
     if chk_renames:
         return {"numIid": num_iid, "erpCode": dto.get("erpCode"), "ok": False,
-                "changed": True, "msg": f"回读仍有 {len(chk_renames)} 个待改（写未生效）"}
+                "changed": True, "msg": f"回读仍有 {len(chk_renames)} 个待改（写未生效，已轮询 24s）"}
     return {"numIid": num_iid, "erpCode": dto.get("erpCode"), "ok": True,
             "changed": True, "renames": renames, "msg": f"ok，改写 {len(renames)} 个规格名"}
 

@@ -19,7 +19,7 @@
 
 单项说明：
   runtime  python3 / cramjam（erp_token_grab 的 snappy 依赖）/ swift（ocr_vision.swift）
-  token    ~/.workbuddy/secrets/erp_qnquerystring 存在性、权限、exp 剩余
+  token    ~/.workbuddy/secrets/erp_qnquerystring 存在性、权限、exp 剩余 + 与浏览器登录态一致性
   erp      ERP 鉴权（只读列表 pageSize=1）+ 轻出海商户店预查（distribute 前置）
   frontend ERP 前端版本指纹，变版即 WARN（接口可能已变，需回归关键接口）
   gate     select_gate 结算价模板常量与 ERP 模板一致性提醒（漂移风险）+ whitelist.json
@@ -27,7 +27,6 @@
 """
 
 import argparse
-import base64
 import hashlib
 import io
 import json
@@ -42,6 +41,8 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from erp_auth import decode_jwt, token_state, browser_candidates  # noqa: E402
 ERP = "https://erp.kuaidizs.cn"
 TOKEN_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 STATE_FILE = os.path.join(ROOT, "erp_data", "_run", "health_state.json")
@@ -121,12 +122,9 @@ def load_token():
 
 
 def token_exp(token):
-    try:
-        part = token.split(".")[1]
-        pl = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-        return pl.get("exp", 0)
-    except Exception:
-        return 0
+    """解码复用 erp_auth，避免两处 JWT 解析口径漂移。"""
+    _, exp = decode_jwt(token)
+    return exp or 0
 
 
 def save_state(**kw):
@@ -192,6 +190,30 @@ def check_token():
     else:
         add(group, "secrets/erp_qnquerystring", "PASS",
             "存在，%s，剩余 %.1f 天" % (perm_note, rem))
+
+    # 新增：本地缓存与浏览器登录态对账。exp 未到不代表服务端仍认，也不代表
+    # 浏览器没换过账号——后者会导致采集/铺货静默落到另一个 ERP 账号。
+    try:
+        browser = browser_candidates()
+    except Exception:
+        browser = []
+    if not browser:
+        add(group, "浏览器一致性", "WARN",
+            "浏览器无有效 token（未登录/存储位置变更）；以本地 token + 服务端探活为准")
+    elif browser[0][1] != tok:
+        _bexp, _btok, bpayload = browser[0]
+        local_payload, _ = decode_jwt(tok)
+        b_uid = bpayload.get("userId")
+        l_uid = (local_payload or {}).get("userId")
+        if l_uid and b_uid and str(l_uid) != str(b_uid):
+            add(group, "浏览器一致性", "FAIL",
+                "浏览器账号 userId=%s 与本地 userId=%s 不同；自动操作已阻断，"
+                "确认后运行 token sync --force" % (b_uid, l_uid))
+        else:
+            add(group, "浏览器一致性", "WARN",
+                "浏览器 token 比本地更新（同账号轮换）；下次运行会自动同步")
+    else:
+        add(group, "浏览器一致性", "PASS", "本地 token 与浏览器当前 token 一致")
     return tok if rem > 0 else ""
 
 

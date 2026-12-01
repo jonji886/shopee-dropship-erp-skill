@@ -324,7 +324,10 @@ def main():
     # ---------- Step2 定稿 + 拼图 ----------
     with timer.phase("Step2 定稿+目检拼图"):
         sel = clean[:a.count]
-        spare = clean[a.count:a.count + 12]
+        # 2026-12-01：替补池按目标数 30% 预留（原固定 12）。MY50 实测首轮 22 款被
+        # prepublish_guard 拦下需换品，12 不够导致候选池挖尽停在 40 款。
+        spare_n = max(12, (a.count * 3 + 9) // 10)  # ceil(count*0.3)，整数运算
+        spare = clean[a.count:a.count + spare_n]
         if len(sel) < a.count:
             print(f"  ⚠ 非D级候选仅 {len(sel)} 条 < 目标 {a.count}，本批按实际数量铺")
         csv_path = run_dir / "selection.csv"

@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS listing_tasks (
   updated_at   TEXT NOT NULL,
   retry_count  INTEGER NOT NULL DEFAULT 0,
   last_error   TEXT DEFAULT '',
+  -- 失败闭环四元组（2026-12-01 新增）：原文 → 归因 → 动作 → 结果
+  -- 这四列是 eval 集与「一次修复成功率」的唯一数据源，别在别处再存一份
+  raw_reason   TEXT DEFAULT '',     -- 平台/ERP 返回的失败原文（未截断，最大 2000 字）
+  root_cause   TEXT DEFAULT '',     -- rules/failure_taxonomy.toml 的 category id
+  action       TEXT DEFAULT '',     -- 分类表里的动作码，如 ROTATE_ERPCODE
+  outcome      TEXT DEFAULT '',     -- PENDING/FIXED/RETRIED_OK/DISCARDED/ESCALATED
   UNIQUE(offer_id, shop_id, site_id)
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON listing_tasks(status);
@@ -99,6 +105,23 @@ def now():
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _try_classify(raw_reason):
+    """延迟导入归因模块。
+
+    database/ 不硬依赖 scripts/：归因模块缺失时只记原文、不归因，台账仍可用。
+    （宁可少一个字段，也不能让台账写不进去。）
+    """
+    try:
+        scripts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from classify_failure import classify
+        return classify(raw_reason)
+    except Exception:
+        return None
+
+
 class TaskStore:
     def __init__(self, db_path=DEFAULT_DB):
         self.db_path = db_path
@@ -108,7 +131,21 @@ class TaskStore:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self):
+        """幂等加列。旧库（有无 raw_reason 的版本）不会因 CREATE TABLE IF NOT EXISTS 而变，
+        必须显式 ALTER。先 PRAGMA 查列，缺一个补一个——重复执行安全。"""
+        have = {r["name"] for r in self.conn.execute("PRAGMA table_info(listing_tasks)")}
+        for col, ddl in (("raw_reason", "TEXT DEFAULT ''"),
+                         ("root_cause", "TEXT DEFAULT ''"),
+                         ("action", "TEXT DEFAULT ''"),
+                         ("outcome", "TEXT DEFAULT ''")):
+            if col not in have:
+                self.conn.execute(f"ALTER TABLE listing_tasks ADD COLUMN {col} {ddl}")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_root_cause ON listing_tasks(root_cause)")
 
     def close(self):
         self.conn.close()
@@ -232,6 +269,119 @@ class TaskStore:
             "SELECT status, COUNT(*) n FROM listing_tasks GROUP BY status").fetchall()
         return {r["status"]: r["n"] for r in rows}
 
+    # ---------- 失败闭环（原文 → 归因 → 动作 → 结果） ----------
+    def record_failure(self, task_id, raw_reason, root_cause=None, action=None):
+        """落失败原文并归因。
+
+        归因失败不阻断：**原文本身就是资产**，分类可以事后补跑。反过来（有归因没原文）
+        才是灾难——你永远无法回头验证归因对不对。
+        """
+        if root_cause is None or action is None:
+            v = _try_classify(raw_reason)
+            if v:
+                root_cause = root_cause or v["category"]
+                action = action or v["action"]
+        root_cause = root_cause or ""
+        action = action or ""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE listing_tasks SET raw_reason=?, root_cause=?, action=?, updated_at=? "
+                "WHERE task_id=?",
+                ((raw_reason or "")[:2000], root_cause, action, now(), task_id))
+            self._event(task_id, "failure_classified",
+                        {"root_cause": root_cause, "action": action,
+                         "raw_reason": (raw_reason or "")[:200]})
+        return {"task_id": task_id, "root_cause": root_cause, "action": action}
+
+    def set_outcome(self, task_id, outcome):
+        """处置结果。取值固定，因为下游要拿它算「一次修复成功率」。"""
+        allowed = {"PENDING", "FIXED", "RETRIED_OK", "DISCARDED", "ESCALATED"}
+        if outcome not in allowed:
+            raise ValueError(f"outcome 非法 {outcome!r}，允许 {sorted(allowed)}")
+        with self.conn:
+            self.conn.execute(
+                "UPDATE listing_tasks SET outcome=?, updated_at=? WHERE task_id=?",
+                (outcome, now(), task_id))
+            self._event(task_id, "outcome_set", {"outcome": outcome})
+        return {"task_id": task_id, "outcome": outcome}
+
+    def failure_stats(self):
+        """失败归因分布 + 一次修复成功率。
+
+        口径（写死，避免不同人算出不同数）：
+          classified      有 root_cause 的任务数
+          unclassified    有 raw_reason 但 root_cause 为空（归因失败，说明规则有洞）
+          fix_rate        在 classified 里 outcome in (RETRIED_OK, FIXED) 的占比
+                          —— 分母是「已归因」，不是「全部失败」，因为没归因的谈不上修
+        """
+        total = self.conn.execute(
+            "SELECT COUNT(*) n FROM listing_tasks WHERE raw_reason!=''").fetchone()["n"]
+        rows = self.conn.execute(
+            "SELECT root_cause, action, outcome, COUNT(*) n FROM listing_tasks "
+            "WHERE raw_reason!='' GROUP BY root_cause, action, outcome").fetchall()
+        by_cause: dict[str, dict] = {}
+        for r in rows:
+            c = r["root_cause"] or "(unclassified)"
+            d = by_cause.setdefault(c, {"n": 0, "action": r["action"] or "", "outcomes": {}})
+            d["n"] += r["n"]
+            if r["outcome"]:
+                d["outcomes"][r["outcome"]] = d["outcomes"].get(r["outcome"], 0) + r["n"]
+        classified = sum(d["n"] for k, d in by_cause.items() if k != "(unclassified)")
+        fixed = sum(d["outcomes"].get(k, 0) for d in by_cause.values()
+                    for k in ("RETRIED_OK", "FIXED"))
+        return {
+            "failed_total": total,
+            "classified": classified,
+            "unclassified": total - classified,
+            "unclassified_rate": round((total - classified) / total, 4) if total else None,
+            "fix_rate": round(fixed / classified, 4) if classified else None,
+            "by_cause": dict(sorted(by_cause.items(), key=lambda kv: -kv[1]["n"])),
+        }
+
+    def export_failure_cases(self, out_path):
+        """把台账里的失败样本导成 eval/*.jsonl，可直接并入评测集。
+
+        相同原文合并累加 weight——这正是 eval 集的 weight 该有的来源（真实频次），
+        而不是手填。归因未命中的会以 expect 留空导出，逼着人去补规则。
+        """
+        import json as _json
+        rows = self.conn.execute(
+            "SELECT raw_reason, root_cause, action, COUNT(*) n FROM listing_tasks "
+            "WHERE raw_reason!='' GROUP BY raw_reason, root_cause, action "
+            "ORDER BY n DESC").fetchall()
+        lines, seen = [], {}
+        for r in rows:
+            raw = (r["raw_reason"] or "").strip()
+            if not raw:
+                continue
+            key = raw
+            if key in seen:
+                seen[key]["weight"] += r["n"]
+                continue
+            rc = r["root_cause"] or ""
+            if not rc:
+                note = "归因为空，需人工补规则后回填 expect"
+            elif rc == "PLATFORM_REJECT":
+                note = "落兜底：确无原因，或规则未覆盖——两种情况处置不同，需人工确认"
+            else:
+                note = ""
+            seen[key] = {
+                "id": f"L{len(seen) + 1:03d}",
+                "set": "ledger",
+                "raw": raw,
+                "expect": rc,
+                "weight": r["n"],
+                "source": "task_store 台账导出",
+                "tier": "VERIFIED",
+                "note": note,
+            }
+            lines.append(seen[key])
+        with open(out_path, "w", encoding="utf-8") as f:
+            for c in lines:
+                f.write(_json.dumps(c, ensure_ascii=False) + "\n")
+        return {"out": out_path, "cases": len(lines),
+                "unclassified": sum(1 for c in lines if not c["expect"])}
+
     # ---------- CSV 迁移（一次性、备份、防重） ----------
     def import_csv(self, csv_path, dry_run=False):
         """导入旧 published_offers.csv。
@@ -314,6 +464,18 @@ def main():
     tr.add_argument("--reason", default=None)
     tr.add_argument("--evidence", default=None, help="PUBLISHED/RECOVERED 必填的终态依据")
     st = sub.add_parser("stats")
+    fa = sub.add_parser("fail", help="落失败原文并归因")
+    fa.add_argument("--task-id", required=True)
+    fa.add_argument("--reason", required=True)
+    fa.add_argument("--root-cause", default=None, help="不传则自动归因")
+    fa.add_argument("--action", default=None)
+    oc = sub.add_parser("outcome", help="记录处置结果")
+    oc.add_argument("--task-id", required=True)
+    oc.add_argument("--outcome", required=True,
+                    choices=["PENDING", "FIXED", "RETRIED_OK", "DISCARDED", "ESCALATED"])
+    sub.add_parser("failstats", help="失败归因分布 + 一次修复成功率")
+    ee = sub.add_parser("export-eval", help="导出失败样本为 eval jsonl")
+    ee.add_argument("--out", required=True)
     a = p.parse_args()
     store = TaskStore(a.db)
     if a.cmd == "init":
@@ -340,6 +502,16 @@ def main():
             sys.exit(1)
     elif a.cmd == "stats":
         print(json.dumps(store.stats(), ensure_ascii=False))
+    elif a.cmd == "fail":
+        print(json.dumps(store.record_failure(a.task_id, a.reason,
+                                              root_cause=a.root_cause, action=a.action),
+                         ensure_ascii=False, indent=1))
+    elif a.cmd == "outcome":
+        print(json.dumps(store.set_outcome(a.task_id, a.outcome), ensure_ascii=False))
+    elif a.cmd == "failstats":
+        print(json.dumps(store.failure_stats(), ensure_ascii=False, indent=1))
+    elif a.cmd == "export-eval":
+        print(json.dumps(store.export_failure_cases(a.out), ensure_ascii=False, indent=1))
     store.close()
 
 

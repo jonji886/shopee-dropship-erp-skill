@@ -201,8 +201,8 @@ def cmd_write(args):
 
 
 # ---------------------------------------------------------------- 重算派生指标
-def _run(cmd, cwd=ROOT):
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+def _run(cmd, cwd=ROOT, env=None):
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
@@ -212,7 +212,13 @@ def recompute(data):
     metrics = data["metrics"]
 
     # 1. 测试数：真跑一次，避免"文档说 N，实际 M"
-    code, out = _run([sys.executable, "-m", "pytest", "-q", "--basetemp=.pytest_tmp/metrics"])
+    # TMPDIR 指向项目内：部分受限环境（容器/沙箱）对系统 tmp 的 mkdir 会抛
+    # FileExistsError/EIO，pytest 建 session 临时根目录时就会挂。CI 上无副作用。
+    _tmp = os.path.join(ROOT, ".pytest_tmp")
+    os.makedirs(_tmp, exist_ok=True)
+    _env = dict(os.environ, TMPDIR=_tmp)
+    code, out = _run([sys.executable, "-m", "pytest", "-q", "--basetemp=.pytest_tmp/metrics"],
+                     env=_env)
     m = re.search(r"(\d+) passed", out)
     if code == 0 and m:
         new = int(m.group(1))

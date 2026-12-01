@@ -29,13 +29,14 @@ select_gate.py — Shopee 轻出海 collect 前选品硬闸（2026-11-12 新增�
     - priceHigh 缺失（无法验证价差）
     - 图集未打标（2026-11-26 P0 前移）：候选有 imageUrl 但 img_grade_url.json 账本无记录
       → 先跑 img_grade.py urls 打标（本地 OCR 零成本）再重过本闸。
-  FAIL（图片选源前移，2026-11-26）：
-    8. 主图打标 D 级（含中文）→ 禁止 collect。依据：图脏是供应商类型的属性（TikTok 侧
-       VERIFIED：不同搜索词首图干净率差 6 倍），采集后换 offer = 白走采集→对账→guard 整段。
-       出路① 换同关键词的干净 offer（同款常有 A/B 级货源）；出路② 从**该 offer 图集**里
-       另挑一张 A/B 级图作 imageUrl 重新打标过闸（选图即可，勿抠图）；
-       仅 Hero 品允许走 aidge 修复（见 SKILL.md「Hero 修图 SOP」，须转存 ERP OSS）。
-       --no-img-gate 跳过（须 note 写明理由，如"已确认 Hero 修图"）。
+  WARN（图片选源，2026-12-01 修正验证对象）：
+    8. imageUrl 打标 D 级（含中文）→ **仅降权提示，不再 FAIL 阻断**。
+       根因（2026-12-01 MY50 实测）：Step2 的 imageUrl 是 1688 搜索结果图，而实际发布用的是
+       collect 后 ERP 采集的详情页主图 picUrl——两者 16/16 全不是同一张图。用搜索图做
+       FAIL 硬闸=验证了错误的对象：既误杀（搜索图脏但采集图干净的品被挡在 collect 外），
+       又给假安全感（搜索图 A/B 的品采集后被 prepublish_guard 现场判 D，26 款返工）。
+       发布图的**唯一硬闸**是 collect 后 prepublish_guard 用 ERP 真 picUrl 的现场判定。
+       本处 D 级只作选源优先级信号（D 级排在替补之后），不阻断 collect。
 
 用法：
   python3 select_gate.py --init-template                 # 生成候选模板 CSV（erp_data/selection_candidates.csv）
@@ -108,6 +109,24 @@ JUNK_WORDS = [
     "批发", "现货", "可定制",
     "亚马逊", "Amazon", "ebay", "Etsy", "wish", "速卖通", "AliExpress",
 ]
+
+# ============================================================ 词表来源切换（2026-12-01）
+# 唯一真源已迁到 rules/redline.toml。上面的内置定义保留为**快照**，作用是：
+#   ① 环境里 rules/ 丢失时仍可用；② tests/unit/test_rules_sync.py 断言两者等价，防止配置漂移。
+# 改词表请改 rules/redline.toml，不要改上面的常量（改了会与测试冲突）。
+try:
+    from rules_loader import load_redline as _load_redline
+    _RULES = _load_redline()
+    REDLINE = _RULES["redline"]
+    SPEC_2D = _RULES["spec_2d"]
+    PACKAGING = _RULES["packaging"]
+    AUTO_PARTS = _RULES["auto_parts"]
+    JUNK_WORDS = _RULES["junk_words"]
+    if "junk_prefix_only" in _RULES:
+        JUNK_PREFIX_ONLY = _RULES["junk_prefix_only"]
+except Exception as _e:  # noqa: BLE001 —— 配置坏了不能连带选品闸失效
+    print(f"[select_gate][WARN] rules/redline.toml 加载失败，回退内置快照：{_e}", file=sys.stderr)
+    JUNK_PREFIX_ONLY = ["跨境", "外贸", "出口", "海外", "原单", "尾单", "专供", "一件代发", "代发", "批发", "现货"]
 
 # 高需求类目关键词（selection-rules 第二节软门槛的默认口径；
 # whitelist.json 存在时叠加其中的 keywords/categories 命中）
@@ -251,11 +270,12 @@ def check_row(row, demand_gate=True, price_gate=True, extra_kw=None):
         g = IMG_LEDGER.get(img_url) or {}
         grade = g.get("grade")
         if grade == "D":
-            issues.append({"level": "FAIL", "code": "img_cn",
-                           "msg": "主图打标 D（含中文）→ 选源期即禁：① 换同关键词干净 offer；"
-                                  "② 从该 offer 图集另挑 A/B 级图重填 imageUrl 打标过闸；"
-                                  "③ 仅 Hero 品允许 aidge 修复（须转存 ERP OSS，见 SKILL.md Hero 修图 SOP；"
-                                  "修复后禁止重采——重采会拉回 1688 原图覆盖修复结果）"})
+            # 2026-12-01 降级 FAIL→WARN：imageUrl 是 1688 搜索图，非发布用的 ERP 采集主图
+            # （MY50 实测 16/16 不同图）。发布图硬闸在 collect 后 prepublish_guard。
+            issues.append({"level": "WARN", "code": "img_cn",
+                           "msg": "imageUrl(1688搜索图)打标 D（含中文）→ 仅作选源降权，不阻断 collect；"
+                                  "发布图的唯一硬闸是 collect 后 prepublish_guard 对 ERP 真实 picUrl 的判定。"
+                                  "同关键词有 A/B 级货源可优先换，但勿因搜索图脏就弃品（采集图可能干净）。"})
         elif grade == "C":
             issues.append({"level": "WARN", "code": "img_en",
                            "msg": "主图打标为 C（含英文/大段文字）：瞄一眼是否促销字，尺寸标注可忽略"})
@@ -268,7 +288,7 @@ def check_row(row, demand_gate=True, price_gate=True, extra_kw=None):
 
 
 IMG_LEDGER = {}
-IMG_GATE = True   # --no-img-gate 置 False：D 级不再 FAIL（须 note 写明理由）
+IMG_GATE = True   # --no-img-gate 置 False：静默图片相关 WARN（D 级自 2026-12-01 起已是 WARN，不阻断）
 
 
 def load_img_ledger():
@@ -296,7 +316,7 @@ def main():
     ap.add_argument("--market-map", help="可选 JSON：{offerId: {domestic_front_price, opp_rmb_price}}，"
                                          "自动并入候选行（单位元/人民币）")
     ap.add_argument("--no-img-gate", action="store_true",
-                    help="跳过主图 D 级硬闸（不推荐；须在 note 写明理由，如\"已确认 Hero 修图\"）")
+                    help="跳过 imageUrl 打标提示（D 级已是 WARN 不阻断；本参数仅静默图片相关 WARN，向后兼容）")
     a = ap.parse_args()
 
     if a.init_template:

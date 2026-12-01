@@ -21,30 +21,41 @@
 - **无 SLA**：接口为未公开内部接口，前端改版会断；报错即回退 `browser-recipes.md` 对应浏览器流程，不反复硬刷。
 - **口径**：发布记录 = 已在 ERP 提交过的货源ID（任意状态都算已提交，中间态也算占用），与 SKILL Step4.5 口径一致。
 
-## 1. token 存储与刷新（已自动化）
+## 1. token 存储与刷新（2026-12-01 加固）
 
-接口认证只需一个请求头：`qnquerystring: <JWT>`。登录后同一 JWT 写在三处（值相同）：
+接口认证只需一个请求头：`qnquerystring: <JWT>`。登录后同一 JWT 写在
 `sessionStorage.qnquerystring` / `localStorage.templateUserToken` / Cookie `templateUserToken`。
-**该 JWT 是标准 HS256，payload 带 `exp`（权威过期时间）；客户端无法续期，只能重新获取。**
+**JWT 的 `exp` 只是签发声明——服务端可提前吊销。exp 未到 ≠ 当前可用，最终以服务端探针为准。**
 
-**存储优先级（不再落 skill 目录）**：
-`环境变量 ERP_QNQUERYSTRING` > `~/.workbuddy/secrets/erp_qnquerystring`（600，不随 skill 同步/提交）> 旧 `scripts/erp_token.txt`（首次自动迁移，现已删除）。
+**读取优先级**：显式 `--token` > 会话内已同步 token > `ERP_QNQUERYSTRING|ERP_TOKEN` >
+`~/.workbuddy/secrets/erp_qnquerystring`（600）> 旧 `scripts/erp_token.txt`（自动迁移）。
+浏览器 token 不在这条优先级链里，而是在**会话启动时对账**（见下）。
 
 **命令**：
 ```bash
-python3 scripts/erp_api_client.py token --set <token>   # 保存（写 secrets，权限600）
-python3 scripts/erp_api_client.py token --check        # 校验有效性 + 剩余时长
-python3 scripts/erp_api_client.py token --decode       # 解码 JWT payload 与 exp
+python3 scripts/erp_api_client.py token status        # source/userId/exp/浏览器一致性/服务端探活
+python3 scripts/erp_api_client.py token sync          # 从浏览器同步（换账号会停下要求确认）
+python3 scripts/erp_api_client.py token sync --force  # 明确确认切换到浏览器当前账号
+python3 scripts/erp_api_client.py token set --token <token>
+python3 scripts/erp_api_client.py token check
+python3 scripts/erp_api_client.py token decode
 ```
 
-**过期治理（exp gate，所有 ERP 命令前置）**：
-- 每次命令先解 `exp`：状态 `valid` 放行；`expiring(<24h)` 且 <5 分钟时尝试刷新；`missing/expired` 必刷新。
-- 刷新源（自动）：先扫本机 Chrome 的 Local/Session Storage 落盘（`refresh_from_browser()`，无需启动浏览器，本环境已验证可用），Agent 再用 `workbuddy-browser-use` 在 erp.kuaidizs.cn 执行
-  `(function(){return sessionStorage.getItem('qnquerystring')||localStorage.getItem('templateUserToken')||'';})()` 兜底抓取。
-- 刷新失败（如浏览器已退出登录）：清晰提示 + 退出码 2，引导手动登录后 `token --set`。
-- 接口返回 `errorCode=703`（token 失效）：自动刷新一次并重试，仍失败则提示。
+**会话启动三道闸（所有 ERP 命令前置）**：
+1. **浏览器对账**：取浏览器 exp 最大的有效 token（代表当前登录态）。同 userId 但 token 更新→
+   写回 secrets 并压过 env 陈旧副本；userId 不同→抛 `TokenConflictError` 停下（退出码 3），
+   绝不静默切号。浏览器无有效 token 时用本地，以服务端探活为准。
+2. **exp gate**：仅做快速排除。missing/expired/临期(<300s) 走刷新链（本机 Chrome 落盘解析，
+   不绕登录）；刷新失败按状态降级或清晰中止。
+3. **服务端探活**：只读 `POST /index/platformShop/getPlatformShops`（pageSize=1）。
+   `valid` 放行；`invalid`（703/401/403）→ `invalidate()` + 强制刷新 + 再探活，仍拒绝才中止；
+   `unknown`（网络/业务错误）不阻断，由真实请求兜底。同 token 每进程只探一次。
 
-> 临时调试可用 `ERP_QNQUERYSTRING=<token>` 或 `--token <token>` 覆盖；注意 env 中的过期 token 会被 gate 刷新结果覆盖，不会遮蔽本次运行。
+**703 重试语义**：收到 703 必须先 `TokenManager.invalidate()` 再 `get(force_refresh=True)`。
+旧实现直接 `get()`，exp gate 见 token 未过期就返回同一个 token，"重试"必然再次 703。
+刷新失败抛错，不降级返回已被服务端拒绝的 token。
+
+> 写请求（collect/distribute）遇 703 可以换 token，但绝不自动重放提交；按 `logs`/`items` 对账后决定补提。
 
 ## 2. 接口契约（curl 直连实测）
 

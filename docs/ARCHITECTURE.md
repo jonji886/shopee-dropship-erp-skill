@@ -46,8 +46,18 @@
 4. **AI 无 ERP 写权限**（Phase 5 预留）：Recovery Agent 只能产出 `recovery.schema.json` 计划；`recovery_guard.execute_plan()` 校验白名单/风险真值/审批位后映射为确定性脚本命令。confidence 不构成授权。
 5. **三处留痕互相印证**：SQLite task_events（业务态）、JSONL logs（执行态含耗时/重试）、文件系统 snapshot/diff（数据态）。任一进程中断，`database/task_store.py events --task-id` + `task_logger.py tail --task-id` 可还原全链路。
 
+## Token 生命周期（2026-12-01 加固）
+
+`erp_auth.TokenManager` 是唯一读取口。会话首次 `get()` 走三道闸：
+① 浏览器对账（同 userId 轮换自动同步并压过 env 陈旧副本；换 userId 抛 `TokenConflictError` 停下）；
+② exp gate 仅做快速排除；③ 服务端只读探活 `probe_token()` 判定 `valid/invalid/unknown`，
+`invalid` 先 `invalidate()` 再 `get(force_refresh=True)`，刷新后仍拒绝才中止。
+`ERPClient.request` 收到 703 同样走 invalidate + 强制刷新，不再把同一个 token 重发一遍。
+写请求遇鉴权失败只换 token，不自动重放提交（见 `docs/ERROR_HANDLING.md`）。
+
 ## 数据流安全边界
 
 - token 只在 `qnquerystring` 请求头出现；所有日志/错误消息过 `sanitize()`（JWT 形态打码）。
+- TokenManager/health_check 不回显 token 明文，只输出 source、userId、状态与剩余时长。
 - 快照/diff/事件均剔除或不含认证字段（`_SNAPSHOT_DROP`：itemLink 含 secret、operatorName）。
 - 运行数据（erp_data/、*.sqlite、logs/、*.jsonl）全部 gitignore；库文件放 `~/.workbuddy/secrets/`（600）。

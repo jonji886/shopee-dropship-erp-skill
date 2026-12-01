@@ -1,0 +1,10 @@
+# 运行时依赖：无。
+#
+# 本仓库全部业务代码只用 Python 标准库。刻意不引入 requests / pyyaml / pandas：
+#   ① 交付场景里每多一个依赖，客户现场就多一个装不上的理由；
+#   ② 规则配置用 tomllib（3.11+ 标准库）而不是 YAML，就是为了不引 pyyaml。
+#
+# 硬要求：Python >= 3.11（tomllib 从 3.11 起进标准库）。
+# 因此真实的 requirements 只有测试工具一句话：
+
+pytest>=8.0

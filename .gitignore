@@ -25,3 +25,12 @@ demand_data/
 aidge_data/
 .workbuddy/
 .pytest_cache/
+
+# 2026-12-01 工程化：bootstrap 建的虚拟环境不入库
+.venv/
+venv/
+
+# 例外：eval 数据集是源码（评测集的输入），不是运行产物，必须入库。
+# 这条要写在 *.jsonl 之后才生效（gitignore 后规则覆盖前规则）。
+!eval/*.jsonl
+

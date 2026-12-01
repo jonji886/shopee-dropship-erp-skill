@@ -21,7 +21,7 @@
 | 端到端发布成功率（站点级） | 42/42 站点（100%） | 6 SKU × 7 站点（2 批） | verify_publish.py 逐站验收，acceptance=ALL_SITES_SUCCESS 才计入 | VERIFIED | 2026-11-30 |
 | 单批耗时·首个站点终态 | 102.6 s | 5 SKU（该批） | publish_logs 轮询，记录最早出现终态站点的耗时 | VERIFIED | 2026-11-30 |
 | 单批耗时·全部站点终态 | 122.9 s | 5 SKU（该批） | 同上，全部品取得终态即停（7 次轮询） | VERIFIED | 2026-11-30 |
-| Mock 测试用例数 | 111 passed | 111 | pytest 全绿；全部 Mock，零真实写操作 | VERIFIED | 2026-11-30 |
+| Mock 测试用例数 | 152 passed | 152 | pytest 全绿；全部 Mock，零真实写操作 | VERIFIED | 2026-11-30 |
 | 选品检索成本 | ≈ ¥0.56 / 批 | 8 次调用/批 | LinkFox 消耗记录页逐笔对应实调（5 点/图搜、9 点/选品） | VERIFIED | 2026-11-20 |
 
 **基线问题（改造前）**
@@ -37,7 +37,7 @@
 
 | 指标 | 值 | n | 口径 | 证据等级 | 日期 |
 |---|---|---|---|---|---|
-| 台账任务状态分布 | PUBLISHED 60 / SUBMITTED 72 / MANUAL_REVIEW 23 / PROCESSING 10 / FAILED 1 | 166 | SQLite task_store stats 快照 | VERIFIED | 2026-11-30 |
+| 台账任务状态分布 | PUBLISHED 60 / SUBMITTED 112 / MANUAL_REVIEW 23 / PROCESSING 10 / FAILED 1 | 206 | SQLite task_store stats 快照 | VERIFIED | 2026-11-30 |
 
 **人工基线（实测未完成，先给模型下限）**
 
@@ -99,23 +99,53 @@ _本表由 `python3 scripts/metrics.py write` 从 `metrics.json` 生成，手改
 
 ## 怎么跑
 
+### 零上下文启动（不需要 ERP 账号、不需要 token）
+
+```bash
+git clone <repo> && cd shopee-light-listing
+./bootstrap.sh          # 建 venv → 装 pytest → 规则校验 → 测试 → 归因评测 → 离线演示
+```
+
+约 90 秒。跑完会看到 `152 passed`、评测报告写到 `eval/report.md`、3 个离线 case 全部 PASS。
+
+```bash
+python3 scripts/sll.py list                        # 20 个子命令一览
+python3 scripts/sll.py demo --case ip-redline      # 看一个品是怎么被拦下来的
+python3 scripts/sll.py eval                        # 重跑归因评测
+```
+
+**最后一步跑的是离线回放，不是模拟**：输入换成本地快照（`samples/cases/`），
+代码仍是同一份生产代码（`prepublish_guard.check_detail` / `classify_failure.classify`）。
+演示期间对外网络被 socket 熔断，结束时打印尝试次数——「零网络」是被测量出来的。
+
+### 真实链路（需要 ERP 登录态）
+
 ```bash
 # 1. 体检：接口契约 / token / 前端版本指纹 / 数据账本，FAIL 先修再开工
-python3 scripts/health_check.py
+python3 scripts/sll.py doctor
 python3 scripts/erp_api_client.py token check          # 703 = 失效，按 references/erp-api.md 刷新
 
-# 2. 测试（全部 Mock，零真实写；不需要 token 和网络）
-mkdir -p .pytest_tmp/t
-python3 -m pytest -q --basetemp=.pytest_tmp/t
-
-# 3. 单批：取候选 → 匹配 → 采集 → 对账 → 清洗 → 铺货 → 验收
+# 2. 单批：取候选 → 匹配 → 采集 → 对账 → 清洗 → 铺货 → 验收
+python3 scripts/sll.py publish --help                  # 每个子命令的参数透传底层脚本
 python3 scripts/run_batch.py --strategy newbie --yes --out ./erp_data
 ```
 
-- Python 3 标准库即可运行；跑测试需 `pytest`。
+- Python **>= 3.11**（`rules_loader` 用标准库 `tomllib`）；运行时零第三方依赖，跑测试需 `pytest`。
 - ERP token 优先级：`ERP_QNQUERYSTRING`/`ERP_TOKEN` 环境变量 → `~/.workbuddy/secrets/erp_qnquerystring`（0600）→ 旧 `scripts/erp_token.txt`（自动迁移）。不要把 token 写进 Skill 目录。
 - 登录态由用户在浏览器完成，本 Skill 不含、不请求任何账号凭据。
 - ERP 内需预先配置结算价模板（校准口径 `来源价×150% + 3.00`，见 `references/selection-rules.md` 第四节；旧模板按比例 130% 加 5 元，已废弃）。
+
+### 规则与评测在哪改
+
+| 想改什么 | 改哪里 | 改完必须跑 |
+|---|---|---|
+| 失败原因 → 处置动作 | `rules/failure_taxonomy.toml` | `scripts/eval_classify.py` + `pytest` |
+| 选品红线词表 | `rules/redline.toml` | `pytest tests/unit/test_rules_sync.py` |
+| 评测样本 | `eval/failure_cases.jsonl` | `scripts/eval_classify.py` |
+| 失败的线上样本回流 | `task_store.py export-eval --out eval/ledger_cases.jsonl` | 人工确认 `expect` 后再并入 |
+
+规则**不在代码里**。`scripts/` 只做匹配与执行，词表/分类/动作映射全部在 `rules/*.toml`，
+配置坏了 `rules_loader` 会直接报错而不是静默用默认值（一条规则静默失效 = 一个该拦的品被发出去）。
 
 ## 指标体系
 
