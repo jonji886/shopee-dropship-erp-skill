@@ -20,3 +20,27 @@ dev = ["pytest>=8.0"]
 # 入口是 scripts/sll.py，见 README「快速开始」。
 [tool.setuptools]
 packages = []
+
+[tool.ruff]
+# 与 CI 矩阵对齐：3.11 是硬下限，语法级检查按 3.11 判（f-string 引号复用等）。
+target-version = "py311"
+line-length = 120
+# 数据快照/探针产物/历史备份不参与静态检查。
+extend-exclude = ["aibuy_data", "aidge_data", "erp_data", "demand_data", "database", "evidence", "samples", "references", ".workbuddy", "scripts/_backup_*"]
+
+[tool.ruff.lint]
+# 收敛规则集：pycodestyle 子集 + pyflakes + isort。
+# 刻意不开 BLE/SIM/UP 等重构类规则——存量噪音 500+，一次性铺开只会逼出 noqa 海。
+select = ["E4", "E7", "E9", "F", "W", "I"]
+ignore = [
+    "E741",  # 歧义变量名（l/I/O）：历史脚本量大，非正确性问题
+    "E701",  # 同一行多条语句（`if x: return`）：CLI 脚本存量 65 处，纯风格，不拦
+    "E702",
+    "E731",  # lambda 赋值：同上，风格问题
+    "E402",  # import 不在文件顶部：脚本靠 sys.path 注入后 import，是刻意的
+]
+
+[tool.ruff.lint.per-file-ignores]
+# browser_*.py 是被 browser_use(plane="bu") 单元执行的注入片段：
+# `bu` 由宿主运行时提供，源码里天然未定义（见各文件 docstring）。
+"scripts/browser_*.py" = ["F821"]

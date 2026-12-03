@@ -116,7 +116,10 @@ def main():
     print(f"作用域：{model['scope']}\n")
     print(f"{'方法':<34}{'分钟/款':<10}{'±21% 区间':<18}{'等待占比':<10}{'假设步骤'}")
     for r in results:
-        print(f"{r['name'][:32]:<34}{r['minutes_per_sku']:<10}{f'{r["lo"]} ~ {r["hi"]}':<18}{f'{r["wait_share"]:.0%}':<10}{r['assumed_steps']}")
+        # 3.11 不允许 f-string 内层复用外层同款引号，先算好再格式化
+        span = f"{r['lo']} ~ {r['hi']}"
+        wait = f"{r['wait_share']:.0%}"
+        print(f"{r['name'][:32]:<34}{r['minutes_per_sku']:<10}{span:<18}{wait:<10}{r['assumed_steps']}")
     print("\n分摊到整批（小时）：")
     print(f"{'目标款数':<10}" + "".join(f"{r['id']:<16}" for r in results))
     for t in targets:

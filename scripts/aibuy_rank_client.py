@@ -24,7 +24,16 @@
   python3 aibuy_rank_client.py search --keyword "adhesive hook" --pages 2 --out ./aibuy_data
   python3 aibuy_rank_client.py search-image --image-url <oppImageUrl> --pages 1 --out ./aibuy_data
 """
-import argparse, csv, hashlib, json, os, sys, time, urllib.request, urllib.parse, http.cookiejar
+import argparse
+import csv
+import hashlib
+import http.cookiejar
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
 
 APPKEY = "12574478"
 HOST = "https://h5api.m.1688.com/h5/"

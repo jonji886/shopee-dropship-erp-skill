@@ -10,7 +10,10 @@
 
 禁止把默认列表第一行当目标；每步都校验行内货源ID。不要在未核对行时勾选或铺货。
 """
-import json, os, re, time
+import json
+import os
+import re
+import time
 
 PROG = os.environ.get("COLLECTION_DELETE_PROGRESS", os.path.abspath("collection_delete_progress.json"))
 

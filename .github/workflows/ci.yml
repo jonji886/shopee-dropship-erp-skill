@@ -35,7 +35,11 @@ jobs:
         run: python scripts/rules_loader.py check
 
       - name: 单元与集成测试
-        run: python -m pytest --basetemp=.pytest_tmp/ci
+        # .pytest_tmp 被 gitignore，fresh checkout 下父目录不存在，
+        # pytest 对 --basetemp 不递归建父目录 → 必须先 mkdir（同 bcb726e 修的 README 坑）。
+        run: |
+          mkdir -p .pytest_tmp
+          python -m pytest --basetemp=.pytest_tmp/ci
 
       - name: 归因质量评测（门槛 core accuracy >= 95%）
         run: python scripts/eval_classify.py --md eval/report.md --json eval/report.json --min-core 0.95

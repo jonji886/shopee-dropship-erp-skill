@@ -28,20 +28,20 @@ Shopee 轻出海后台看板。回答的是"我的店有没有单"，不是"这�
 import argparse
 import csv
 import json
-import os
 import pathlib
 import ssl
 import sys
 import time
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 BASE = "https://erp.kuaidizs.cn"
 TIMEOUT = 30
 
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from erp_auth import get_token as _auth_get_token, TokenError  # noqa: E402
+from erp_auth import TokenError
+from erp_auth import get_token as _auth_get_token  # noqa: E402
 
 
 def get_token():

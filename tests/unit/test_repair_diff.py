@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """repair_diff 单测：diff 结构契约（字段/风险/dry_run 标记/无敏感信息）。"""
-import json, os, sys
+import json
+import os
+
 import pytest
-from repair_safety import repair_plan, make_snapshot, save_snapshot
+from repair_safety import make_snapshot, repair_plan, save_snapshot
 
 
 @pytest.fixture

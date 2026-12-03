@@ -49,7 +49,10 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rules_loader import (  # noqa: E402
-    IP_BRAND_GROUPS, TITLE_HYPE_GROUPS, load_redline, redline_text_hits,
+    IP_BRAND_GROUPS,
+    TITLE_HYPE_GROUPS,
+    load_redline,
+    redline_text_hits,
 )
 
 BASE = "https://erp.kuaidizs.cn"
@@ -321,7 +324,7 @@ def suggest_title(title, lang="zh", groups=None):
 # ---------------------------------------------------------------- ERP 取数
 # 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from erp_auth import get_token, TokenError  # noqa: E402
+from erp_auth import TokenError, get_token  # noqa: E402
 
 
 def _token():

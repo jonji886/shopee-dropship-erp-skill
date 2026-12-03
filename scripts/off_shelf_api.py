@@ -32,7 +32,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from off_shelf import load_token, api_post  # noqa: E402
+from off_shelf import api_post, load_token  # noqa: E402
 
 PAGE_SIZE = 100
 DEFAULT_SELLER = os.environ.get("ERP_SELLER_ID", "")
@@ -124,7 +124,7 @@ def main():
     ids = list(dict.fromkeys(ids))  # 去重保序
     token = load_token()
 
-    print(f"[1/3] 拉当前在线列表 ...")
+    print("[1/3] 拉当前在线列表 ...")
     onsale = fetch_onsale(token, args.seller)
     live = {str(x.get("numIid")) for x in onsale}
     print(f"  在线 {len(onsale)} 条（去重后 numIid {len(live)} 个）")
@@ -168,7 +168,7 @@ def main():
         else:
             ok, res = wait_done(token, ck, timeout=args.timeout)
             print(f"    批结果: success={res.get('successSize')} fail={res.get('failSize')}" if ok
-                  else f"    ⚠ 轮询超时，转状态验收")
+                  else "    ⚠ 轮询超时，转状态验收")
         # 每批都用真实状态验收，不看 successSize
         now = {str(x.get("numIid")) for x in fetch_onsale(token, args.seller)}
         for c in chunk:
@@ -178,7 +178,7 @@ def main():
     final = {str(x.get("numIid")) for x in fetch_onsale(token, args.seller)}
     done = [k for k, v in results.items() if v == "offshelved"]
     left = [k for k in targets if k in final]
-    print(f"\n=== 汇总 ===")
+    print("\n=== 汇总 ===")
     print(f"  在线总数: {len(onsale)} → {len(final)}")
     print(f"  确认下架: {len(done)} / 目标 {len(targets)}")
     if left:

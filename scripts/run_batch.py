@@ -270,7 +270,7 @@ def main():
     with timer.phase("Step1 需求打分"):
         evidence = {"source": "未取数"}
         if a.demand_kw:
-            r = run([PY, "scripts/linkfox_demand.py", "--kw", a.demand_kw,
+            run([PY, "scripts/linkfox_demand.py", "--kw", a.demand_kw,
                      "--strategy", "volume", "--topn", "12",
                      "--out", f"./demand_data/lf_{a.run_id}"],
                     "linkfox_demand", check=False, allow=(0, 1))
@@ -532,7 +532,7 @@ def main():
 
     # ---------- 轮询验收（替代固定 sleep 300） ----------
     with timer.phase("Step6 逐站验收(轮询)"):
-        r = run([PY, "scripts/verify_publish.py", "--ids", ",".join(ids),
+        run([PY, "scripts/verify_publish.py", "--ids", ",".join(ids),
                  "--start", publish_start, "--wait",
                  "--poll-interval", str(a.poll_interval),
                  "--timeout", str(a.verify_timeout),

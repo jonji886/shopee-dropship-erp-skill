@@ -30,7 +30,12 @@ token 优先读环境变量 ERP_QNQUERYSTRING/ERP_TOKEN 与 ~/.workbuddy/secrets
     只传 {numIid, title} 会被当新建商品。本脚本直接复用已拉到的 dto，
     避免重复 query 触发限流。
 """
-import argparse, json, os, re, sys, time, urllib.request
+import argparse
+import json
+import os
+import re
+import sys
+import time
 
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 2.0       # 批量请求间隔（实测 1s 会触发限流）

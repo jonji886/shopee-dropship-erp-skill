@@ -38,7 +38,11 @@ backflow.py — Shopee 轻出海 T+7/T+20 数据回流台账（2026-11-12 新增
   T+7 明确 0 单 + 曝光数据          → 观察
   订单字段为空（无论曝光填没填）  → 待回流（曝光不能替代订单做决策）
 """
-import argparse, csv, datetime, json, os, sys
+import argparse
+import csv
+import datetime
+import os
+import sys
 
 T7, T20 = 7, 20
 EXPOSURE_POD = 100       # T+7 入池检查线
@@ -321,7 +325,7 @@ def judge_index(found, exposure):
             return ("PARTIAL_INDEX",
                     f"有曝光({e:g})但核心词搜不到：标题与热搜词不匹配 → 只改标题补词根，"
                     f"不要动主图（换主图触发重收录）")
-        return ("NOT_POOLED", f"未入池：换主图强制重收录（skill 原 T+7 规则提前到 T+2），48h 后复验")
+        return ("NOT_POOLED", "未入池：换主图强制重收录（skill 原 T+7 规则提前到 T+2），48h 后复验")
     # 只填了曝光、没填搜词结果
     if e is not None:
         if e >= EXPOSURE_POD:

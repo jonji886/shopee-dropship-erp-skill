@@ -76,7 +76,7 @@ def test_resolve_task_id_helpers(tmp_path):
     assert RB.resolve_task_id(None, "O1") is None      # 台账不可用：安全降级
     store = TaskStore(str(tmp_path / "r.sqlite"))
     assert RB.resolve_task_id(store, "O1") is None     # 无任务：None 而非异常
-    t1 = store.create_task("O1", shop_id="S")["task_id"]
+    store.create_task("O1", shop_id="S")  # 旧任务：多条并存场景的另一半
     t2 = store.create_task("O1", shop_id="S2")["task_id"]
     assert RB.resolve_task_id(store, "O1") == t2       # 多条取最新
     store.close()
@@ -106,6 +106,7 @@ def test_ledger_append_offer_level_dedup(tmp_path, monkeypatch, capsys):
     """E2E 实测发现的重复建单回归锁：distribute 已按 sellerId 建任务后，
     published_ledger append（店名口径）必须按 offer 级跳过，不得再建第二条（旧 CSV 语义）。"""
     from types import SimpleNamespace
+
     import published_ledger as PL
     store = TaskStore(str(tmp_path / "dup.sqlite"))
     monkeypatch.setattr(PL, "_store", lambda: store)

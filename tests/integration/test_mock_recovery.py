@@ -8,17 +8,15 @@ test_mock_recovery  distribute 写超时 → RECOVERY_PENDING → 查 logs 证�
 Mock 面：erp_client.ERPClient(opener=fake) + task_store(tmp sqlite)；
 断言面：fake opener 记录调用序列，验证写请求零重放。
 """
+import base64
 import json
 import os
-import sys
+import time
 
 import pytest
-from erp_client import ERPClient, sanitize
 from erp_auth import TokenManager
+from erp_client import ERPClient
 from task_store import TaskStore
-
-import base64
-import time
 
 
 def make_jwt(off=3600):
@@ -44,7 +42,8 @@ class MockERP:
         if nxt == "timeout":
             raise TimeoutError("mock read timeout")
         if isinstance(nxt, tuple):  # (status, dict)
-            import urllib.error, io
+            import io
+            import urllib.error
             st, d = nxt
             if st >= 400:
                 raise urllib.error.HTTPError("u", st, "err", {}, io.BytesIO(json.dumps(d).encode()))
@@ -184,7 +183,7 @@ def test_mock_recovery_no_task_then_resubmit(env):
     env.log_event(t, "manual_approve_resubmit", {})
     with env.conn:  # 人工通道回跳
         env.conn.execute("UPDATE listing_tasks SET status='SUBMITTING' WHERE task_id=?", (t,))
-    r2 = env_c = c.write("/item/distribute/batchPublish", {"distribItemVos": [{"itemId": "N8"}]})
+    r2 = c.write("/item/distribute/batchPublish", {"distribItemVos": [{"itemId": "N8"}]})
     assert r2.success
     assert len(mock.write_calls("batchPublish")) == 2  # 1 次超时未生效 + 1 次确认后重提
 

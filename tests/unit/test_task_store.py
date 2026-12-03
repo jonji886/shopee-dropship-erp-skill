@@ -3,12 +3,11 @@
 """TaskStore 单测：重复商品/并发写入/状态更新/CSV导入/重复导入/异常中断恢复。"""
 import csv
 import os
-import sqlite3
 import threading
 
 import pytest
-from task_store import TaskStore
 from state_machine import TransitionError
+from task_store import TaskStore
 
 
 @pytest.fixture
@@ -84,7 +83,7 @@ def test_retry_count(store):
 # ---------- 占用口径 ----------
 def test_occupied_semantics(store):
     t1 = store.create_task("O10")["task_id"]
-    t2 = store.create_task("O11")["task_id"]
+    store.create_task("O11")  # 不 transition：保持 CREATED 即占用态
     store.transition(t1, "SUBMITTING")
     store.transition(t1, "FAILED", reason="整品失败")
     occ, free = store.occupied_offers(["O10", "O11", "O12"])

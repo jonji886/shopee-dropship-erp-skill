@@ -34,15 +34,12 @@ token 获取与刷新（已自动化）：
 接口为未公开内部接口，无 SLA，前端改版会断；报错即回退 references/browser-recipes.md 浏览器流程。
 """
 import argparse
-import base64
 import csv
 import json
 import os
 import re
 import sys
 import time
-import urllib.request
-import urllib.error
 
 BASE = "https://erp.kuaidizs.cn"
 HEADERS = {
@@ -105,11 +102,22 @@ def _advice_for(fail_reason):
 # 优先级 env ERP_QNQUERYSTRING|ERP_TOKEN → ~/.workbuddy/secrets/erp_qnquerystring → 旧
 # scripts/erp_token.txt（自动迁移）。本文件保留同名薄包装，行为与原实现一致。
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from erp_auth import (SECRETS_DIR, SECRETS_FILE as TOKEN_FILE,  # noqa: E402,F401
-                      LEGACY_TOKEN_FILE, EXP_BUFFER, decode_jwt, token_remaining,
-                      token_state, save_token as _save_token,
-                      fmt_remaining as _fmt_rem, TokenError, TokenManager,
-                      TokenConflictError, probe_token, browser_candidates)  # noqa: E402
+from erp_auth import (  # noqa: E402,F401
+    EXP_BUFFER,
+    LEGACY_TOKEN_FILE,
+    SECRETS_DIR,
+    TokenConflictError,  # noqa: E402
+    TokenError,
+    TokenManager,
+    browser_candidates,
+    decode_jwt,
+    probe_token,
+    token_remaining,
+    token_state,
+)
+from erp_auth import SECRETS_FILE as TOKEN_FILE
+from erp_auth import fmt_remaining as _fmt_rem
+from erp_auth import save_token as _save_token
 
 _ACTIVE_TOKEN = None  # gate 解析出的有效 token，本次运行内最高优先级（避免 env 过期 token 遮蔽刷新结果）
 
@@ -470,7 +478,7 @@ def cmd_distribute(args):
     print(f"  明细: CSV {csv_path} / JSON {json_path}")
     if task_ids:
         print(f"  台账: 已建/更新任务 {len(task_ids)} 条（~/.workbuddy/secrets/shopee_listing.sqlite，database/task_store.py events --task-id T 可追溯）")
-    print(f"  [提示] 先查 logs 是否出现新 taskId/platformItemId，再用 verify_publish 做逐站验收")
+    print("  [提示] 先查 logs 是否出现新 taskId/platformItemId，再用 verify_publish 做逐站验收")
 
 
 def cmd_token(args):

@@ -37,14 +37,14 @@ import json
 import os
 import sys
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 
 BASE = "https://erp.kuaidizs.cn"
 
 # 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth（env→secrets→legacy 统一优先级）
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from erp_auth import get_token, TokenError  # noqa: E402
+from erp_auth import TokenError, get_token  # noqa: E402
 
 
 def load_token():
@@ -157,7 +157,7 @@ def main():
     print(f"\nplatformItemId列表（共{len(matched)}个）:")
     print(result["platform_ids"])
     print(f"\n结果已保存到: {args.out}")
-    print(f"\n下一步：通过browser_use在ERP在线商品页逐个搜索商品ID→勾选→批量下架")
+    print("\n下一步：通过browser_use在ERP在线商品页逐个搜索商品ID→勾选→批量下架")
 
 
 if __name__ == "__main__":

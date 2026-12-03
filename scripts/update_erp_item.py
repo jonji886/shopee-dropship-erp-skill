@@ -22,7 +22,12 @@
 
 批量模式对每个商品：query 拉详情 → 改 title → update 提交 → 回读验证标题，打印结果。
 """
-import argparse, csv, json, os, sys, time, urllib.request
+import argparse
+import csv
+import json
+import os
+import sys
+import time
 
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 1.0

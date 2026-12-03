@@ -18,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from off_shelf_api import api_post, submit as _down_submit, wait_done, fetch_onsale, load_token  # noqa: E402
+from off_shelf_api import api_post, fetch_onsale, load_token, wait_done  # noqa: E402
 
 OPS = "UP_SHELF"
 
@@ -92,7 +92,6 @@ def main():
         return
 
     print(f"\n[3/3] 开始上架，共 {len(targets)}，每批 {args.batch}")
-    results = {}
     for n in range(0, len(targets), args.batch):
         chunk = targets[n:n + args.batch]
         print(f"\n  批次 {n // args.batch + 1}: 提交 {len(chunk)} 个")

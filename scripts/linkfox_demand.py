@@ -23,14 +23,14 @@ linkfox_demand.py — LinkFox 真实 Shopee listing JSON → Step2（1688 供给
   python3 scripts/linkfox_demand.py                                   # 历史默认（volume）
   python3 scripts/linkfox_demand.py --min-sold 200 --max-sold 5000 --max-ratings 800   # 手调
 """
+import argparse
 import csv
-import json
 import glob
+import json
 import math
 import os
 import re
 import sys
-import argparse
 
 BRAND_TOKENS = ["godrej", "vanzo", "cmall", "shopwithjoy", "stabilo", "foxdry"]
 IP_TOKENS = ["hello kitty", "kitty", "sanrio", "三丽鸥", "迪士尼", "disney", "米奇", "米妮", "草莓熊",

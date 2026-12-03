@@ -4,7 +4,8 @@
 规则（selection-rules 第三节）：同类硬过滤 / 评分>=4.0 / 源头工厂现货 / 月销高 / 起订量低 /
 起批价>=2元 / 单规格（避开多规格卷材磅数）/ 无 IP品牌液体红线。
 """
-import json, glob, os
+import glob
+import json
 
 IP_HARD = ["hello kitty","sanrio","disney","marvel","pokemon","pikachu","ultraman","doraemon",
            "spongebob","minions","barbie","loopy","line friends","harry potter","nintendo",
@@ -43,7 +44,7 @@ def _num(v):
     if "千" in s: mult = 1000
     s = s.replace("万","").replace("千","")
     try: return int(float(s) * mult)
-    except: return 0
+    except Exception: return 0
 
 def bad(tl):
     for kw in IP_HARD+BRAND_HARD+LIQUID+MULTISPEC+FOOD:

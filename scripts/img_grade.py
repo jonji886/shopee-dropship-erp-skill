@@ -27,7 +27,6 @@ import argparse
 import csv
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -57,7 +56,7 @@ def dl(url, path):
         req = urllib.request.Request(url, headers=UA)
         path.write_bytes(urllib.request.urlopen(req, timeout=30).read())
         return True
-    except Exception as e:
+    except Exception:
         return False
 
 
@@ -91,7 +90,6 @@ def grade_one(path):
     area_pct = sum(x["w"] * x["h"] for x in items) / max(1, W * H) * 100
     cjk_n = len(CJK.findall(text))
     has_latin = bool(LATIN.search(text))
-    digits = bool(re.search(r"\d{2,}", text))
     b2b = [w for w in B2B_WORDS if w in text]
 
     im = Image.open(path).convert("RGB").resize((160, 160))

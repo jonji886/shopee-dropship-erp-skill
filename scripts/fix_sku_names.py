@@ -29,7 +29,13 @@ fix_sku_names.py — 采集箱 SKU 规格名精简去重（2026-11-12 新增）
 
 token 来源：环境变量 ERP_TOKEN > ~/.workbuddy/secrets/erp_qnquerystring > scripts/erp_token.txt
 """
-import argparse, csv, json, os, re, sys, time, urllib.request, urllib.error
+import argparse
+import csv
+import json
+import os
+import re
+import sys
+import time
 
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 2.0          # queryDetail 连续调用会静默限流，间隔≥2s（同 clean_title.py 实测）

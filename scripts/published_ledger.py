@@ -21,7 +21,11 @@ check/append/status/list 与输出行格式（OCCUPIED=/FREE=/APPENDED=）完全
 
 状态口径：submitted/审核中/发布中/排队中/发布成功 都视为占用，发布失败可重提（默认仍保留记录，不自动删）。
 """
-import argparse, csv, os, sys, datetime
+import argparse
+import csv
+import datetime
+import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIELDS = ["offerId", "rankId", "title", "submitted_at", "shop", "status", "site"]

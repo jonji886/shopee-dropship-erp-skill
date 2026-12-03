@@ -7,7 +7,7 @@ import os
 import time
 
 import pytest
-from erp_auth import TokenManager, TokenError, decode_jwt, token_state, save_token
+from erp_auth import TokenError, TokenManager, decode_jwt, token_state
 
 
 def make_jwt(exp_offset):

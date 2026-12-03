@@ -84,7 +84,7 @@ def _load_tc():
 
 # 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from erp_auth import get_token, TokenError  # noqa: E402
+from erp_auth import TokenError, get_token  # noqa: E402
 
 
 def _token():
@@ -332,7 +332,6 @@ def cmd_verify(args):
         w.writerows(report)
 
     fails = sum(1 for v in verdicts.values() if v["verdict"] == "FAIL")
-    warns = sum(1 for v in verdicts.values() if v["verdict"] == "WARN")
     oks = sum(1 for v in verdicts.values() if v["verdict"] in ("PASS", "WARN"))
     print(f"\n合计 {len(verdicts)} 条：通过(PASS/WARN) {oks} / FAIL {fails} / SKIP {len(verdicts)-oks-fails}")
     print(f"报告：{vpath} / {cpath}")

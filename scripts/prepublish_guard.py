@@ -49,7 +49,11 @@ prepublish_guard.py — Shopee 轻出海 distribute 前硬闸（2026-11-12 新�
 退出码：0=可 distribute；1=存在 FAIL（按提示修复后重跑）。
 token 来源：环境变量 ERP_TOKEN > ~/.workbuddy/secrets/erp_qnquerystring > scripts/erp_token.txt
 """
-import argparse, csv, json, os, re, sys, time, urllib.request, urllib.error
+import argparse
+import json
+import os
+import re
+import sys
 
 BASE = "https://erp.kuaidizs.cn"
 MIN_INTERVAL = 2.0
@@ -75,8 +79,8 @@ JUNK_WORDS = [
 # 三组全扫，单一真源 rules/redline.toml，避免「选品闸认识、发布闸不认识」。
 try:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from select_gate import REDLINE as _REDLINE
     from rules_loader import IP_BRAND_GROUPS, TITLE_HYPE_GROUPS, redline_text_hits
+    from select_gate import REDLINE as _REDLINE
 except Exception:  # 词表不可用时退化为空表（安全侧：宁可漏报也不崩闸门）
     _REDLINE = {}
     IP_BRAND_GROUPS = ()

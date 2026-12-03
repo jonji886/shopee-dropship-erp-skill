@@ -7,11 +7,18 @@ import json
 import time
 import urllib.error
 
-import pytest
-from erp_client import (ERPClient, AUTH_EXPIRED, RATE_LIMITED, SERVER_ERROR,
-                        NETWORK_TIMEOUT, CONNECTION_ERROR, VALIDATION_ERROR,
-                        BUSINESS_REJECTED, sanitize)
 from erp_auth import TokenManager
+from erp_client import (
+    AUTH_EXPIRED,
+    BUSINESS_REJECTED,
+    CONNECTION_ERROR,
+    NETWORK_TIMEOUT,
+    RATE_LIMITED,
+    SERVER_ERROR,
+    VALIDATION_ERROR,
+    ERPClient,
+    sanitize,
+)
 
 
 def make_jwt(exp_offset):
@@ -55,7 +62,6 @@ def test_no_token():
     # TokenManager(token="") 无有效 token → get() 走 refresh/fallback，最终 TokenError
     c.tm = TokenManager(token="", refresh_hook=None)
     # 屏蔽真实文件/env 影响
-    import erp_auth
     c.tm._load_raw = lambda: ("", "none")
     r = c.read("/x", {})
     assert r.success is False and r.error_type == AUTH_EXPIRED
@@ -196,6 +202,6 @@ def test_logs_never_contain_token(monkeypatch, capsys):
         return Resp(200, {"success": False, "errorCode": 703, "errorMessage": "token expired"})
     c = client(op, verbose=True)
     c.tm._try_refresh = lambda: None
-    r = c.read("/x", {})
+    c.read("/x", {})
     captured = capsys.readouterr()
     assert VALID not in captured.out + captured.err

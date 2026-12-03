@@ -49,9 +49,9 @@ def test_title_hype_words_blocked_before_publish():
     用户点名的「2024新款 / ins风 / 韩国网红」若只降到 WARN，会穿过前置闸上线，
     改线上标题要动 7 站且平台不回滚违规定级——必须前置硬拦。
     """
-    from rules_loader import TITLE_HYPE_GROUPS, redline_text_hits
     import prepublish_guard as pg
     import title_compliance as tc
+    from rules_loader import TITLE_HYPE_GROUPS, redline_text_hits
 
     group = TITLE_HYPE_GROUPS[0]
     r = load_redline()["redline"]

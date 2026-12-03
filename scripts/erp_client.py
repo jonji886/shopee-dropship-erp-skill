@@ -27,8 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
-from erp_auth import (TokenManager, TokenError, TokenConflictError,  # noqa: F401
-                      REFRESH_GUIDE, probe_token)
+from erp_auth import REFRESH_GUIDE, TokenConflictError, TokenError, TokenManager, probe_token  # noqa: F401
 
 BASE = "https://erp.kuaidizs.cn"
 HEADERS = {
@@ -213,7 +212,7 @@ class ERPClient:
             try:
                 verdict, detail = self.verify_hook(token)
             except Exception:
-                verdict, detail = "unknown", "probe_error"
+                verdict, _ = "unknown", "probe_error"
             if verdict == "invalid":
                 self.tm.invalidate()
                 try:

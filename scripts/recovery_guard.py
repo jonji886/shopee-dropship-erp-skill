@@ -23,7 +23,7 @@ import sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
-from repair_safety import RISK_LEVELS, HIGH_RISK_MODES  # noqa: E402
+from repair_safety import RISK_LEVELS  # noqa: E402
 
 # 动作白名单（schemas/recovery.schema.json enum 同源）
 ALLOWED_ACTIONS = {

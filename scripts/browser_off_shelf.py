@@ -11,7 +11,10 @@
 状态：offshelved=下架后精确搜索无数据；not_found=当前出售中筛选无数据（不代表全状态删除）；
 submitted/unverified/error=不可当完成，必须先复查再决定是否重试。工具超时后先读进度文件。
 """
-import time, json, os, re
+import json
+import os
+import re
+import time
 
 PROG = os.environ.get("OFFSHELF_PROGRESS", os.path.abspath("offshelf_progress.json"))
 

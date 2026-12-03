@@ -20,7 +20,11 @@ repair_erp_item.py — 采集箱商品结构修复（2026-11-30 企业级改造 
   python3 repair_erp_item.py --num-iid <ID> --erp-code <code> --mode single_tier --approve
 退出码：0=成功且验证通过；1=验证失败/写失败；2=风险拦截未批准；3=数据拉取失败
 """
-import json, os, sys, time, urllib.request
+import json
+import os
+import sys
+import time
+import urllib.request
 
 BASE = "https://erp.kuaidizs.cn"
 
@@ -28,8 +32,7 @@ BASE = "https://erp.kuaidizs.cn"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from erp_auth import get_token  # noqa: E402
 from erp_client import get_default_client, make_erp_post  # noqa: E402
-from repair_safety import (RISK_LEVELS, repair_plan, validate_repair, risk_gate,  # noqa: E402
-                           make_snapshot, save_snapshot)
+from repair_safety import RISK_LEVELS, make_snapshot, repair_plan, risk_gate, save_snapshot, validate_repair  # noqa: E402
 
 
 def _token():

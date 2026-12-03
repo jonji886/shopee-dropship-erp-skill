@@ -8,18 +8,17 @@ test_mock_recovery  distribute 写超时 → RECOVERY_PENDING → 查 logs 证�
 Mock 面：erp_client.ERPClient(opener=fake) + task_store(tmp sqlite)；
 断言面：fake opener 记录调用序列，验证写请求零重放。
 """
+import base64
 import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
-from erp_client import ERPClient, sanitize
 from erp_auth import TokenManager
+from erp_client import ERPClient
 from task_store import TaskStore
-
-import base64
-import time
 
 
 def make_jwt(off=3600):
@@ -45,7 +44,8 @@ class MockERP:
         if nxt == "timeout":
             raise TimeoutError("mock read timeout")
         if isinstance(nxt, tuple):  # (status, dict)
-            import urllib.error, io
+            import io
+            import urllib.error
             st, d = nxt
             if st >= 400:
                 raise urllib.error.HTTPError("u", st, "err", {}, io.BytesIO(json.dumps(d).encode()))

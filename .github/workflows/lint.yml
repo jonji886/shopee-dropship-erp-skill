@@ -1,0 +1,30 @@
+name: lint
+
+# 与功能矩阵 ci.yml 分开：lint 只跑一次、秒级出结果，
+# PR 上「格式/未定义名」这类问题不必等 3 个 Python 版本的测试矩阵。
+# E9/F 类问题（语法错误、undefined-name）是能炸运行时的，必须拦。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ruff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装 ruff
+        run: python -m pip install ruff
+
+      - name: ruff check（规则集见 pyproject.toml [tool.ruff]）
+        run: ruff check .
+
+      # 刻意不跑 ruff format --check：存量 85 个文件与 formatter 风格不一致，
+      # 一次性格式化会淹没 review diff。若要引入，单独开一个「纯 format」提交。

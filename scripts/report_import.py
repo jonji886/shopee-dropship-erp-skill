@@ -23,13 +23,17 @@ report_import.py — 把 ERP 跨境版「销售毛利润报表」的数据灌回
   - 命中即写 data_source=erp_report
   - 未命中的行不改动，不按标题模糊批量覆盖
 """
-import argparse, csv, json, os, sys
+import argparse
+import csv
+import json
+import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-from backflow import _load, _save, DATA_SOURCES  # noqa: E402
+from backflow import _load, _save  # noqa: E402
 
 # 表头别名：按优先级从前往后命中
 ALIASES = {
@@ -143,7 +147,7 @@ def cmd_import(a):
     if hits:
         print(f"\n示例: {hits[0]}")
     if not a.dry_run and hits:
-        print(f"\n下一步: python3 scripts/backflow.py judge && python3 scripts/backflow.py stats")
+        print("\n下一步: python3 scripts/backflow.py judge && python3 scripts/backflow.py stats")
 
 
 def main():

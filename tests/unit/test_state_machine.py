@@ -2,8 +2,7 @@
 # -*- coding: utf-8 -*-
 """状态机单测：合法链/非法跳转/终态锁定/证据要求/MANUAL_REVIEW 原因要求。"""
 import pytest
-from state_machine import (ALL_STATES, TRANSITIONS, TERMINAL, TransitionError,
-                           can_transition, validate_transition)
+from state_machine import ALL_STATES, TERMINAL, TRANSITIONS, TransitionError, can_transition, validate_transition
 
 
 def test_every_state_defined_and_terminal_has_no_exit():

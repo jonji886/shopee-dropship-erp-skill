@@ -8,11 +8,9 @@ import base64
 import json
 import time
 
-import pytest
-
 import erp_auth
-from erp_auth import (TokenManager, TokenError, TokenConflictError,
-                      decode_jwt, probe_token)
+import pytest
+from erp_auth import TokenConflictError, TokenError, TokenManager, decode_jwt, probe_token
 from erp_client import ERPClient
 
 

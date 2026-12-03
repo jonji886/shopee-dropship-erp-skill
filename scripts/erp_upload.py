@@ -27,8 +27,15 @@ erp_upload.py — ERP 官方图片上传通道（getUploadPolicy + OSS 表单直
   - PIC：仅 image/jpeg|png，单文件 < 200MB（policy content-length-range 0–209715200）
   - key 必须以 dir 开头（policy starts-with 条件），文件名建议 时间戳_随机.扩展名，避免覆盖
 """
-import argparse, base64, hashlib, json, os, random, sys, time
-import urllib.request, urllib.error
+import argparse
+import hashlib
+import json
+import os
+import random
+import sys
+import time
+import urllib.error
+import urllib.request
 
 BASE = "https://erp.kuaidizs.cn"
 _policy_cache = {}
@@ -36,6 +43,7 @@ _policy_cache = {}
 # 2026-11-30 企业级改造 Phase 1：token 收口 erp_auth（原实现只认 ERP_TOKEN 且旧文件
 # 不存在时直接抛裸 OSError；现统一 env→secrets→legacy，缺失给明确指引）
 import sys as _sys
+
 _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from erp_auth import get_token  # noqa: E402
 

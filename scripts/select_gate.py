@@ -53,7 +53,11 @@ CSV 列（UTF-8，带或不带 BOM 均可）：
 退出码：0=全部通过（可 collect）；1=存在 FAIL（禁止 collect，按 issue 修复或剔除）。
 纯本地只读，不联网、不看图；图片级红线（主图 IP 形象）仍需人工/多模态复核。
 """
-import argparse, csv, json, os, sys
+import argparse
+import csv
+import json
+import os
+import sys
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WHITELIST_FILE = os.path.join(SKILL_DIR, "demand_data", "whitelist.json")

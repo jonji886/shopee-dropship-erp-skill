@@ -3,7 +3,7 @@
 """Failure Recovery Agent 接口闸门单测：Schema 校验、AI 降级拦截、审批强制、
 未知错误→MANUAL_REVIEW、白名单动作映射。"""
 import pytest
-from recovery_guard import validate_plan, plan_to_command, execute_plan
+from recovery_guard import execute_plan, plan_to_command, validate_plan
 
 
 def plan(**kw):

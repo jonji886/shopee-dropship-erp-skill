@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """JSONL 任务日志单测：格式/字段/脱敏/task_id 链路还原。"""
+import base64
 import json
 import os
-import base64
-import time
 
 from task_logger import TaskLogger, tail
 

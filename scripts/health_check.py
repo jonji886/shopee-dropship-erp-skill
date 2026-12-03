@@ -27,13 +27,11 @@
 """
 
 import argparse
-import hashlib
 import io
 import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import time
 import urllib.error
@@ -42,7 +40,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-from erp_auth import decode_jwt, token_state, browser_candidates  # noqa: E402
+from erp_auth import browser_candidates, decode_jwt  # noqa: E402
+
 ERP = "https://erp.kuaidizs.cn"
 TOKEN_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
 STATE_FILE = os.path.join(ROOT, "erp_data", "_run", "health_state.json")

@@ -10,7 +10,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 from backflow import (  # noqa: E402
-    V_KILL, V_NURTURE, V_PENDING, V_SCALE, V_UNKNOWN_KEEP, V_WATCH, judge_row,
+    V_KILL,
+    V_NURTURE,
+    V_PENDING,
+    V_SCALE,
+    V_UNKNOWN_KEEP,
+    V_WATCH,
+    judge_row,
 )
 
 

@@ -7,8 +7,7 @@ import json
 import os
 
 import pytest
-from repair_safety import (RISK_LEVELS, repair_plan, validate_repair, risk_gate,
-                           make_snapshot, ALLOWED_FIELDS)
+from repair_safety import ALLOWED_FIELDS, RISK_LEVELS, make_snapshot, repair_plan, risk_gate, validate_repair
 
 FIXTURE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                        "tests", "fixtures", "sample_product.json")

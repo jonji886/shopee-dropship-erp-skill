@@ -23,14 +23,12 @@ fix_stock.py — 把采集箱商品库存统一改成固定值（默认 9999）
   python3 scripts/fix_stock.py --num-iids 1572335432674967552
 """
 import argparse
-import json
 import os
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from off_shelf import api_post, load_token  # noqa: E402
 from update_erp_item import post  # noqa: E402
-from off_shelf import load_token, api_post  # noqa: E402
 
 
 def source_to_numiid(token, source_ids):

@@ -22,10 +22,10 @@ CSV 列规范（自动识别，大小写/中英文键名均可）：
   python3 scripts/demand_filter.py --dir /path --out /path/whitelist.json
 """
 import csv
+import glob
 import json
 import os
 import sys
-import glob
 from datetime import datetime
 
 DEFAULT_MIN_VOLUME = 5000   # 关键词月搜索量门槛
@@ -183,13 +183,13 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(whitelist, f, ensure_ascii=False, indent=2)
 
-    print(f"\n=== 生成 whitelist.json ===")
+    print("\n=== 生成 whitelist.json ===")
     print(f"  类目白名单({len(whitelist['categories'])}): {', '.join(whitelist['categories'])}")
     print(f"  关键词白名单({len(whitelist['keywords'])}): {', '.join(whitelist['keywords'])}")
     print(f"  命中类目: {len(pass_cats)} / 候选 {len(all_cats)}；命中关键词: {len(pass_kws)} / 候选 {len(all_kws)}")
     print(f"  写入: {out_path}")
-    print(f"\n→ Step1 硬门槛将仅保留类目/关键词命中白名单的候选；")
-    print(f"  接真实搜索量：把知虾/海鹰/官方商业洞察导出的 CSV 丢进 demand_data/ 重跑本脚本。")
+    print("\n→ Step1 硬门槛将仅保留类目/关键词命中白名单的候选；")
+    print("  接真实搜索量：把知虾/海鹰/官方商业洞察导出的 CSV 丢进 demand_data/ 重跑本脚本。")
 
 
 if __name__ == "__main__":

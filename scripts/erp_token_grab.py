@@ -17,15 +17,15 @@
 token 过期后：重新登录一次 ERP，再跑本脚本即可，无需手工复制。
 2026-11-19 移植自 tiktok-light-listing（同一 ERP、同一 qnquerystring JWT 机制，实测可用）。
 """
-import os
-import sys
+import argparse
+import base64
 import glob
 import json
+import os
 import re
-import time
 import struct
-import base64
-import argparse
+import sys
+import time
 import urllib.request
 
 CHROME_USER_DATA = os.path.expanduser("~/Library/Application Support/Google/Chrome")

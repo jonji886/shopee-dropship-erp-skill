@@ -2,11 +2,17 @@
 """增量审计：下载 ERP 商品描述图/主图并用本地 Vision OCR 统计中文。
 中途可安全中断重跑，结果写入 erp_data/desc_ocr_audit.json。
 """
-import json, os, re, sys, time, subprocess, argparse, urllib.request
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-from update_erp_item import post
 
 AUDIT = os.path.join(ROOT, "erp_data", "desc_img_audit.json")
 OUT = os.path.join(ROOT, "erp_data", "desc_ocr_audit.json")

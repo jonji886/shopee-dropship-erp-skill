@@ -4,7 +4,8 @@
 读取 aibuy_data 下 MY_/PH_ 各榜 JSON，按 selection-rules 第一节红线、第二节过滤、打分。
 输出：passed(干净可推) / flagged(边界需用户定夺) / dropped(明确红线) 三类。
 """
-import json, os, glob, re
+import json
+import os
 
 FILES = {
     "MY_gajet": "aibuy_data/MY_gajet.json",
@@ -140,13 +141,13 @@ for grp, path in FILES.items():
 passed.sort(key=lambda x:(-x["_score"], x["_cnt"]))
 flagged.sort(key=lambda x:(-x["_score"], x["_cnt"]))
 print(f"=== 汇总 === passed={len(passed)} flagged={len(flagged)} dropped={len(dropped)} (含价格过滤)")
-print(f"\n=== PASSED 干净候选 Top 50 (按分数) ===")
+print("\n=== PASSED 干净候选 Top 50 (按分数) ===")
 print(f"{'分':>3} {'倍率':>5} {'同款':>5} {'下游¥':>7} {'中位¥':>7} {'榜':>4} 站点/类目/标题")
 for r in passed[:50]:
     cat = (r.get("cateLvl3Name") or r.get("cateLvl2Name") or "")[:18]
     print(f"{r['_score']:>3} {r['_margin']:>5} {r['_cnt']:>5} {r['_rmb']:>7} {r['_med']:>7} {r['_grp']:>9} {cat} | {r.get('oppTitle','')[:46]}")
 
-print(f"\n=== FLAGGED 边界品 Top 20 (需你定夺) ===")
+print("\n=== FLAGGED 边界品 Top 20 (需你定夺) ===")
 for r in flagged[:20]:
     cat = (r.get("cateLvl3Name") or r.get("cateLvl2Name") or "")[:18]
     print(f"{r['_score']:>3} {r['_grp']:>9} {cat} | {r.get('oppTitle','')[:40]} || {','.join(r['_reason'])}")

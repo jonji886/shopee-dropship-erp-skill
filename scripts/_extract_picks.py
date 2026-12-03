@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """从 _scored.json 的 passed 精确提取最终 10 款（合规/通用/轻小/多样），附 1688 搜索关键词。"""
 import json
+
 data = json.load(open("aibuy_data/_scored.json", encoding="utf-8"))
 passed = data["passed"]
 
