@@ -14,11 +14,14 @@ run_batch.py — Shopee 轻出海铺货全链路编排（2026-11-26 提效改造
   P2   本脚本：全链路编排 + 自动计时 + 换候选自愈
 
 用法：
-  # 只跑到定稿（不写 ERP，安全验证链路）
-  python3 scripts/run_batch.py --count 10 --keywords "kw1,kw2" --dry-run
+  # 只跑到定稿（不写 ERP，安全验证链路）；锚点默认 auto 从 --demand-kw 快照实算
+  python3 scripts/run_batch.py --count 10 --keywords "kw1,kw2" \
+      --demand-kw hairclip --site MY --dry-run
   # 实铺 10 个（写操作，需显式 --yes）
   python3 scripts/run_batch.py --count 10 --keywords "kw1,kw2" \
-      --anchor 25.67 --must-contain "穿戴甲,美甲,甲片" --yes
+      --demand-kw personnails --site MY --must-contain "穿戴甲,美甲,甲片" --yes
+  # 手填锚点（不推荐；note 会标"手动"，须人工对来源负责）
+  python3 scripts/run_batch.py ... --anchor 12.5
 
 口径与局限（必须如实写进报告）：
   - Step1 需求数据复用 --demand-kw 指定的存量 LinkFox JSON（VERIFIED 快照），
@@ -44,7 +47,7 @@ ERP_DATA = ROOT / "erp_data"
 AIBUY = ROOT / "aibuy_data"
 
 # 与 select_gate 结算价模板一致
-SETTLE_RATE, SETTLE_ABS, MARKUP = 1.3, 5.0, 8.0
+SETTLE_RATE, SETTLE_ABS, MARKUP = 1.5, 3.0, 8.0  # 与 select_gate 同源（×1.5+3 实测校准）
 
 
 class Timer:
@@ -225,8 +228,18 @@ def main():
     ap = argparse.ArgumentParser(description="Shopee 轻出海铺货全链路编排（自动计时）")
     ap.add_argument("--count", type=int, default=10)
     ap.add_argument("--keywords", required=True, help="本批 1688 检索关键词，逗号分隔")
-    ap.add_argument("--anchor", type=float, default=25.67,
-                    help="站内同款中位价换算人民币（元），穿戴甲 11-26 实测锚点")
+    ap.add_argument("--anchor", default="auto",
+                    help="结算价竞争力锚点（CNY）。默认 auto=用 market_anchor.py 按 --demand-kw "
+                         "的 LinkFox 快照实算（销量加权中位×实时汇率）。2026-12-03 前的旧默认 "
+                         "25.67 是穿戴甲单类目手填常量被全批复用，比真实市场高 4.5 倍，"
+                         "导致价格闸恒 PASS——禁止再拿一个常量走全批。显式传数值仅在"
+                         "note 写明来源时允许")
+    ap.add_argument("--site", default="MY", help="锚点市场站点码（auto 模式用于过滤快照币种）")
+    ap.add_argument("--band", default="",
+                    help="锚点价格带（当地币，形如 '8,15'）：套装/礼盒策略必须用！"
+                         "全量中位被单件红海主导（发饰 RM2.52），单件货源在本模板下"
+                         "数学上进不去该价位；用 band 锚点必须同时 --must-contain 锁死"
+                         "套装形态，否则单件品被套装档锚点假通过（重演橡皮图章）")
     ap.add_argument("--must-contain", default="穿戴甲,美甲,甲片",
                     help="预筛核心词，把池子锁死在目标形态")
     ap.add_argument("--category", default="美妆个护-穿戴甲")
@@ -254,10 +267,54 @@ def main():
     run_dir = ERP_DATA / a.run_id
     timer = Timer(run_dir)
     keywords = [x.strip() for x in a.keywords.split(",") if x.strip()]
+    # ---------- 锚点解析（2026-12-03 修橡皮图章 bug）----------
+    # 旧行为：--anchor 一个常量写进全批每行 opp_rmb_price（默认 25.67=穿戴甲锚点
+    # 被发饰批复用，高估 4.5 倍 → 闸门B 恒 PASS）。新行为：默认 auto，按
+    # --demand-kw 的 LinkFox 快照经 market_anchor.py 实算（销量加权中位×实时汇率）。
+    anchor_src = ""
+    # 防橡皮图章复发：band 锚点=套装/礼盒高价档，若不配 must-contain 锁形态，
+    # 单件货源（本模板数学上进不去该价位）会被套装档锚点假通过——正是 12-01 事故翻版
+    if str(a.band).strip() and not str(a.must_contain).strip():
+        print("[FATAL] --band 锚点必须同时传 --must-contain（锁死套装/礼盒形态），"
+              "否则单件品会以套装档锚点假通过价格闸（橡皮图章）。")
+        return 2
+    if str(a.anchor).strip().lower() in ("", "auto"):
+        if not a.demand_kw:
+            print("[FATAL] --anchor auto 需要 --demand-kw 指定 LinkFox 快照关键词"
+                  "（demand_data/linkfox_*<kw>*.json）；确需手填请显式传 --anchor <数值>"
+                  " 并在 note 写明来源")
+            return 2
+        mcmd = [PY, "scripts/market_anchor.py", "--kw", a.demand_kw,
+                "--site", a.site, "--json"]
+        if str(a.band).strip():
+            mcmd += ["--band", str(a.band).strip()]
+        ma = run(mcmd, "market_anchor", check=False, allow=(0, 1))
+        try:
+            mres = json.loads((ma.stdout or "").strip())
+        except Exception:
+            mres = {}
+        if not mres.get("anchor_cny"):
+            print("[FATAL] 锚点实算失败：%s\n  → 先取数落盘 demand_data/linkfox_*.json "
+                  "或显式 --anchor（note 须写明来源）"
+                  % (mres.get("error") or ma.stdout or "无输出"))
+            return 2
+        # band 策略：档上限才是"商品允许卖到的价"，用中位推 max_price 会误杀
+        # 档内中高价真套装（12-03 dry-run 实测 ¥7.8 18件套被毙）。无 band 用中位。
+        hi = mres.get("anchor_hi_cny")
+        a.anchor = float(hi or mres["anchor_cny"])
+        anchor_src = ("auto:LinkFox快照 %s %s=%s,%s¥%.2f(%s),%s"
+                      % (",".join(mres.get("files", []))[:60], a.site,
+                         mres.get("fx_source", "?")[:36],
+                         "档上限" if hi else "加权中位", a.anchor,
+                         str(a.band or "").strip() or "全量",
+                         mres.get("method", "?")[:24]))
+    else:
+        a.anchor = float(a.anchor)
+        anchor_src = "手动锚点（须人工对来源负责）"
     max_price = (a.anchor - SETTLE_ABS - MARKUP) / SETTLE_RATE
-    note = (f"MY穿戴甲中国跨境50/100(11-26 LinkFox实测)"
-            f"|锚点RM15.1×1.7估|markup8未验证|run_batch {a.run_id}")
+    note = (f"锚点¥{a.anchor:.2f}|{anchor_src[:120]}|markup8未验证|run_batch {a.run_id}")
     result = {"run_id": a.run_id, "count": a.count, "anchor": a.anchor,
+              "anchor_source": anchor_src, "site": a.site,
               "max_price": round(max_price, 2), "keywords": keywords,
               "dry_run": a.dry_run or not a.yes}
     store = task_store()  # T2：台账句柄，None 时 task_id 链路整体降级不阻塞

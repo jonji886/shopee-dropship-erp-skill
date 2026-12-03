@@ -45,7 +45,10 @@ MARKUP = select_gate.PLATFORM_MARKUP_CNY   # 8.0
 EXTRA_BAD = [
     "三丽鸥", "库洛米", "Kitty", "迪士尼", "宝可梦", "皮卡丘", "米奇", "米妮",
     "汉服", "新中式", "古风", "国风", "正版", "授权",
-    "批发", "跨境", "定制", "多规格", "尺寸可选", "亚马逊", "儿童", "卡通",
+    # 2026-12-03 移除 "儿童"：无出处且与目标类目冲突——MY 发饰套装头部款就是
+    # Kids Hair Clip Set（RM9.15 sold10000，类目=Kids Hair Accessories，LinkFox 12-01
+    # 快照 VERIFIED），排除"儿童"等于掐死套装化主打形态；IP 风险由主图卡通形象闸负责。
+    "批发", "跨境", "定制", "多规格", "尺寸可选", "亚马逊", "卡通",
     "小红书", "夜市", "摆摊", "抖音", "一件代发",
     # 错受众品（批2 实测混入池子：展示板/练习甲片不是可穿戴成品，发夹按穿戴甲锚点会假通过）
     "展示板", "色卡", "练习甲", "打版", "初学者", "甲片托", "空盒", "工具套装",
@@ -99,7 +102,9 @@ def main():
     ap.add_argument("--keywords", default="", help="本批关键词，逗号分隔（对应 aibuy_data/kw_<kw>.csv）")
     ap.add_argument("--files", default="", help="直接指定 CSV 文件，逗号分隔（与 --keywords 二选一）")
     ap.add_argument("--anchor", type=float, default=25.67,
-                    help="站内同款中位价换算人民币（元）；用于结算价竞争力闸与推导价格上限")
+                    help="站内同款中位价换算人民币（元）；用于结算价竞争力闸与推导价格上限。"
+                         "单独跑本脚本时不要沿用默认 25.67（2026-12-03 前的历史事故锚点），"
+                         "用 scripts/market_anchor.py 实算后传入；经 run_batch 调用时由编排层注入")
     ap.add_argument("--max-price", type=float, default=0.0,
                     help="显式价格上限（元）；不传则按 (anchor-5-8)/1.3 推导")
     ap.add_argument("--min-price", type=float, default=2.0)

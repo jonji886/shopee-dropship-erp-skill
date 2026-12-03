@@ -17,7 +17,7 @@ select_gate.py — Shopee 轻出海 collect 前选品硬闸（2026-11-12 新增�
     6. 类目不在高需求白名单且未命中需求关键词（治"供给侧盲选"；
        --no-demand-gate 可跳过，但请在 note 里写明需求证据）
     7. 结算价竞争力闸（2026-11-19 新增，官方任务二口径，selection-rules 8.3）：
-       结算价 = priceLow×1.3+5（ERP 模板，按最低 SKU 口径；逐 SKU 分级见 settlement_grade.py）。
+       结算价 = priceLow×1.5+3（ERP 模板现行口径，2026-11 校准、12-03 在售快照 n=304 复核；按最低 SKU 口径；逐 SKU 分级见 settlement_grade.py）。
        A. 已知 domestic_front_price（国内前台到手价）→ 结算价 > 到手价 即 FAIL
           （官方依据：轻出海新卖家激励任务二"结算价不高于国内前台到手价"）；
        B. 缺 A 但有 opp_rmb_price（站内同款中位价换算人民币）→
@@ -66,8 +66,8 @@ MIN_PRICE_LOW = 2.0        # 来源价下限（selection-rules 第二节）
 MAX_SPREAD = 3.0           # 变体价差上限（Shopee 官方全托管规范）
 
 # 结算价竞争力闸（selection-rules 8.3，2026-11-19）
-SETTLE_RATE = 1.3          # 结算价模板：来源价×130%（ERP 模板现行值，模板变更须同步）
-SETTLE_ABS = 5.0           # 结算价模板：+5.00 元
+SETTLE_RATE = 1.5          # 结算价模板：来源价×150%（2026-11-02 校准 aa141be；12-03 实测 n=304 桶中位复核 ×1.5+3 吻合，旧值 1.3 为废弃模板）
+SETTLE_ABS = 3.0           # 结算价模板：+3.00 元（同上）
 PLATFORM_MARKUP_CNY = 8.0  # 前台售价 ≈ 结算价 + 8 元（自设假设：物流+配送+佣金+平台利润，非官方值）
 
 # ---- 红线关键词（selection-rules 第一节，命中即 FAIL） ----
