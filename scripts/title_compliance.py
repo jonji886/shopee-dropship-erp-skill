@@ -16,10 +16,12 @@ title_compliance.py — 标题/规格名的平台合规硬闸（治 319E Keyword
 规则（每条给 code，便于归因）：
   SPAM_PLATFORM  平台/竞品名（亚马逊/ebay/速卖通…）          FAIL
   SPAM_JARGON    批发/现货/可定制/跨境/外贸…                   FAIL
-  SPAM_MULTI     标题含 ≥3 个不同"品类组"的名词（核心规则）    FAIL   ← 319E 主因
+  BRAND_RISK     品牌名 / 品牌风格借势（Chanel、小香风、同款…）FAIL  ← 假冒(BPPB)主因
+  SPAM_MULTI     标题含 ≥2 个不同"品类组"的名词（核心规则）    FAIL   ← 319E 主因
   SPAM_REPEAT    同一品类组的词出现 ≥3 次                      FAIL   ← 319E 字面阈值
   LEN_TITLE      超 Shopee 上限 / 超翻译友好长度               FAIL / WARN
-  SPAM_BOOST     营销泛词 ≥3（爆款/热销/网红/高级感…）         WARN
+  SPAM_BOOST     营销泛词 ≥3（爆款/热销/网红/高级感…）         WARN（保留做草稿清理提示）
+  TITLE_HYPE     营销/时效/风格词（2024新款/ins风/韩国网红…） FAIL ← 官方禁主观/促销/无关词
   SKU_LEN        规格名 >20 字符                               WARN（翻译撞名前置信号）
   SKU_MULTI_NOUN 规格名里混入品类名词（颜色规格里写"发夹"）    WARN
 
@@ -44,6 +46,11 @@ import re
 import sys
 import time
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rules_loader import (  # noqa: E402
+    IP_BRAND_GROUPS, TITLE_HYPE_GROUPS, load_redline, redline_text_hits,
+)
 
 BASE = "https://erp.kuaidizs.cn"
 SECRETS_FILE = os.path.expanduser("~/.workbuddy/secrets/erp_qnquerystring")
@@ -87,12 +94,47 @@ VI_GROUPS = {
 LANG_GROUPS = {"zh": ZH_GROUPS, "th": TH_GROUPS, "vi": VI_GROUPS}
 
 PLATFORM_WORDS = ["亚马逊", "amazon", "ebay", "etsy", "wish", "速卖通",
-                  "aliexpress", "shopee mall", "lazada"]
+                  "aliexpress", "shopee mall", "lazada",
+                  "temu", "淘宝", "taobao", "拼多多", "pinduoduo", "京东", "jd", "抖音"]
 JARGON_WORDS = ["批发", "现货", "可定制", "跨境", "外贸", "出口", "海外",
                 "原单", "尾单", "专供", "一件代发", "代发", "wholesale",
                 "in stock", "ready stock", "cod"]
 BOOST_WORDS = ["爆款", "热销", "网红", "高级感", "ins", "超值", "包邮", "限量",
                "新款", "2025", "2026", "best seller", "hot sale", "ถูกสุด", "ลดราคา"]
+
+# 改写时要清掉、但不构成违规的"无信息量修饰"：删掉能显著提升可读性，
+# 且避免「ins风」只删 ins 留下孤儿字「风」（2026-12-01 实测草稿碎片问题）
+STYLE_WORDS = ["ins风", "法式", "韩版", "韩系", "韩式", "日系", "日式", "欧美风",
+               "美式", "港风", "复古风", "宫廷风", "小众设计", "设计感", "氛围感",
+               "温柔风", "气质", "简约", "百搭", "时尚", "潮流", "个性", "优雅",
+               "韩国", "日本", "日韩", "欧美", "意大利", "法国", "英国", "美国",
+               "2023", "2024", "2027"]
+
+
+# ---------------------------------------------------------------- 品牌词（唯一真源 = rules/redline.toml）
+# 2026-12-01：VN 站「Phong Cách Chanel」被平台判 BPPB（Hàng giả/nhái＝假冒）。
+# 根因是 redline.toml 的「品牌名」只有 6 个冷门牌，Chanel 完整穿过了三道闸。
+# 这里直接复用选品闸的词表，避免「选品拦了但标题闸不认识」的两套标准。
+def _load_brand_words():
+    """IP/品牌/借势三组一次性载入；单一真源 = rules/redline.toml。
+
+    2026-12-03 BR 事故补：原实现只读「品牌名+品牌风格借势」，IP 卡通组
+    （KT/Kitty/海绵宝宝/轻松熊）在标题闸里完全不设防；SKU 更是完全没扫。
+    """
+    out = []
+    try:
+        r = load_redline().get("redline", {})
+        for g in IP_BRAND_GROUPS:
+            out.extend(r.get(g, []))
+    except Exception as e:  # 词表读不到时退回最小集，不静默放行
+        print(f"[title_compliance][WARN] redline.toml 加载失败，回退最小品牌集：{e}", file=sys.stderr)
+        out = ["Chanel", "香奈儿", "小香风", "Gucci", "古驰", "Dior", "迪奥",
+               "Louis Vuitton", "爱马仕", "Hermes", "同款",
+               "KT", "Kitty", "海绵宝宝", "草莓熊", "轻松熊", "克罗心", "水冰月"]
+    return sorted(set(w for w in out if w), key=len, reverse=True)
+
+
+BRAND_WORDS = _load_brand_words()
 
 
 # ---------------------------------------------------------------- 核心判定
@@ -151,17 +193,31 @@ def check_title(title, lang="zh", groups=None):
         if w in low:
             issues.append({"code": "SPAM_JARGON", "level": "FAIL",
                            "detail": f"含行话/服务禁词「{w}」"})
+    # 品牌/借势：短词被长词覆盖时只报长的（「小香风」不该再重复报「香风」）
+    brand_hit = [w for w in BRAND_WORDS if w and w.lower() in low]
+    brand_hit = [w for w in brand_hit
+                 if not any(w is not o and w.lower() in o.lower() for o in brand_hit)]
+    for w in brand_hit:
+        issues.append({"code": "BRAND_RISK", "level": "FAIL",
+                       "detail": f"含品牌/借势词「{w}」；实测 VN 站按 BPPB（假冒仿品）整品锁定，"
+                                 f"比 319E 更重，必须去掉再发"})
+
+    # 2026-12-03：营销/时效/风格词同样前置硬拦。官方禁主观性言论/促销信息、
+    # 禁与商品无关的词；「2024新款」是过期声明，「ins风/韩国网红」是社交借势。
+    # 词表唯一真源 = rules/redline.toml，与选品闸/发布闸同源。
+    for grp, words in redline_text_hits(title, groups=TITLE_HYPE_GROUPS).items():
+        issues.append({"code": "TITLE_HYPE", "level": "FAIL",
+                       "detail": f"标题命中营销/时效/风格词[{grp}]: {words}；"
+                                 f"官方禁主观/促销/无关词，前置必须删，不要用「先上再说」赌巡查"})
 
     hits = _count_words(title, groups)
     distinct = len(hits)
     detail = "、".join(f"{w}×{v['n']}" for w, v in hits.items())
-    if distinct >= 3:
+    if distinct >= 2:
         issues.append({"code": "SPAM_MULTI", "level": "FAIL",
                        "detail": f"标题含 {distinct} 个不同品类词（{detail}）；319E 主因——"
-                                 f"系统无法判断你卖的是哪一种商品"})
-    elif distinct == 2:
-        issues.append({"code": "SPAM_MULTI", "level": "WARN",
-                       "detail": f"标题含 2 个品类词（{detail}），再叠加一个就触线"})
+                                 f"系统无法判断你卖的是哪一种商品"
+                                 f"（2026-12-01 收紧：原阈值 3，邮件实证 2 个品类词即被判）"})
     for w, v in hits.items():
         if v["n"] >= 3:
             issues.append({"code": "SPAM_REPEAT", "level": "FAIL",
@@ -192,7 +248,11 @@ def check_title(title, lang="zh", groups=None):
 
 
 def check_skus(skus, lang="zh", groups=None):
-    """规格名检查：长度 + 混入品类名词（颜色规格里写"发夹"= 机翻失败的典型）
+    """规格名检查：IP/品牌红线（FAIL） + 长度 + 混入品类名词（WARN）。
+
+    2026-12-03 BR 事故：12 条线上侵权品标题全干净，IP/品牌词只藏在 SKU 名
+    （KT/Kitty/小香风/爱马仕橙/蒂芙尼蓝）。原实现只查长度与品类词，
+    SKU 里的侵权词直接穿过标题闸。现在 SKU 命中红线即 FAIL，与 prepublish_guard 同标准。
 
     说明：先剥掉"18件套/18 ชิ้น"这类数量+量词，它属于规格信息不是品类堆叠，
     否则每个颜色规格都会被误报（实测 14 条规格全假阳性）。
@@ -200,6 +260,7 @@ def check_skus(skus, lang="zh", groups=None):
     groups = groups or LANG_GROUPS.get(lang, ZH_GROUPS)
     SKU_MAX = 20
     raw = []
+    redline_hits = {}
     for s in skus:
         s = (s or "").strip()
         if not s:
@@ -210,6 +271,8 @@ def check_skus(skus, lang="zh", groups=None):
         h = _count_words(bare, groups)
         if h:
             raw.append(("SKU_MULTI_NOUN", f"混入{list(h)}：「{s}」→ 颜色规格只该有颜色/包装"))
+        for grp, words in redline_text_hits(s).items():
+            redline_hits.setdefault(grp, set()).update(words)
 
     # 同类问题合并成一条，附例证数量，避免 14 个 SKU 刷 14 行
     issues, seen = [], {}
@@ -218,13 +281,19 @@ def check_skus(skus, lang="zh", groups=None):
     for code, details in seen.items():
         head = details[0] if len(details) == 1 else f"{details[0]}（共 {len(details)} 条同类）"
         issues.append({"code": code, "level": "WARN", "detail": head})
+    for grp, words in redline_hits.items():
+        issues.append({"code": "SKU_REDLINE", "level": "FAIL",
+                       "detail": f"规格名命中[{grp}]: {sorted(words)}；"
+                                 f"标题干净不算过闸——2026-12-03 BR 站 12 条侵权品全是 SKU 名藏词，"
+                                 f"直接弃品换无 IP offer"})
     return issues
 
 
 def suggest_title(title, lang="zh", groups=None):
     """产出单品类中文草稿：
-    只留一个品类词（出现最靠前的那个），删掉其余品类词、包装词、营销泛词、行话。
-    注意：这是**中文草稿**，目标语标题必须重新翻译，不是替换几个词就能上线。"""
+    只留一个品类词（出现最靠前的那个），删掉其余品类词、包装词、营销泛词、行话、品牌词。
+    注意：这是**中文草稿**，目标语标题必须重新翻译，不是替换几个词就能上线。
+    2026-12-01：加入品牌词/借势词删除（「小香风发夹」→「发夹」），否则草稿仍会被判 BRAND_RISK。"""
     groups = groups or LANG_GROUPS.get(lang, ZH_GROUPS)
     aux = AUX_WORDS.get(lang, AUX_WORDS["zh"])
     hits = _count_words(title, groups)
@@ -234,8 +303,18 @@ def suggest_title(title, lang="zh", groups=None):
         for w in hits:
             if w != keep_word:
                 out = re.sub(re.escape(w), "", out, flags=re.IGNORECASE)
-    for w in aux + BOOST_WORDS + JARGON_WORDS + PLATFORM_WORDS:
+    # 品牌/借势按长度降序删，避免「小香风」只删了「香风」留个「小」
+    for w in sorted(BRAND_WORDS, key=len, reverse=True):
         out = re.sub(re.escape(w), "", out, flags=re.IGNORECASE)
+    # 2026-12-03：营销/时效/风格词同样从草稿里删掉，否则草稿一写回又被 TITLE_HYPE 拦。
+    hype_words = load_redline()["redline"].get(TITLE_HYPE_GROUPS[0], [])
+    for w in sorted(hype_words, key=len, reverse=True):
+        out = re.sub(re.escape(w), "", out, flags=re.IGNORECASE)
+    out = re.sub(r"20\d{2}\s*", "", out)  # 「2024新款」删掉「新款」后残留的年份
+    for w in aux + BOOST_WORDS + STYLE_WORDS + JARGON_WORDS + PLATFORM_WORDS:
+        out = re.sub(re.escape(w), "", out, flags=re.IGNORECASE)
+    # 清掉删词后残留的孤儿字（「ins风」→「风」已被 STYLE_WORDS 整体覆盖，这里兜底单字）
+    out = re.sub(r"(?<![\u4e00-\u9fa5])风(?=[\u4e00-\u9fa5]{2,})", "", out)
     return _tidy(out)
 
 

@@ -45,6 +45,8 @@ PLATFORM_WORDS = [
     "Etsy", "etsy", "ETSY",
     "wish", "Wish", "WISH",
     "速卖通", "AliExpress", "aliexpress", "ALIEXPRESS",
+    "TEMU", "temu", "Temu", "淘宝", "Taobao", "taobao",
+    "拼多多", "Pinduoduo", "京东", "JD", "jd", "抖音",
 ]
 
 # B. 仅开头连续删除的行话前缀
@@ -60,10 +62,22 @@ PREFIX_WORDS = [
 ANYWHERE_WORDS = ["批发", "现货", "可定制"]
 
 
+def _hype_words():
+    """营销/时效/风格词，唯一真源 rules/redline.toml（2026-12-03 新增）。
+
+    加载失败直接抛错，不返回空表——静默失效等于让违规标题流到发布闸。
+    """
+    words = load_redline()["redline"].get(TITLE_HYPE_GROUPS[0], [])
+    if not words:
+        raise RuntimeError("rules/redline.toml 缺少「标题营销/时效/风格词」组")
+    return sorted(words, key=len, reverse=True)
+
+
 # 2026-11-30 企业级改造 Phase 1：token/请求收口（写接口超时不重放）
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from erp_auth import get_token  # noqa: E402
 from erp_client import get_default_client, make_erp_post  # noqa: E402
+from rules_loader import TITLE_HYPE_GROUPS, load_redline  # noqa: E402
 
 
 def _token():
@@ -96,6 +110,16 @@ def clean_title(title):
             removed.append(w)
             title = pat.sub("", title)
             title = re.sub(r'[可现支持]+(?=[ |\-–,，.。、：:]|$)', '', title)  # 去残留孤立连接字
+
+    # B3. 营销/时效/风格词任意位置删除（2026-12-03）：
+    #     热销/2024新款/ins风/韩国网红/高级感… 属官方禁的主观/促销/无关词，
+    #     且占前 30 字符权重位。词表与选品闸、标题闸、发布闸同源。
+    for w in _hype_words():
+        pat = re.compile(re.escape(w), re.IGNORECASE)
+        if pat.search(title):
+            removed.append(w)
+            title = pat.sub("", title)
+    title = re.sub(r"20\d{2}\s*", "", title)  # 「2024新款」删词后残留的年份
 
     # B. 循环删除开头连续的行话前缀（可能多个连在一起）
     changed = True

@@ -127,6 +127,10 @@ def main():
     ap.add_argument("--out", default="erp_data")
     ap.add_argument("--run-name", default=time.strftime("republish_%Y%m%d_%H%M%S"))
     ap.add_argument("--shop", default="", help="可选轻出海商户店 sellerId")
+    ap.add_argument("--category-map", default="",
+                    help="distribute 必填：货源ID -> {categoryIds,categoryNames} 的 JSON 文件")
+    ap.add_argument("--category-default", default="",
+                    help="全批同一类目时的快捷写法：'1,2,3|手机配件,手机壳,保护套'")
     ap.add_argument("--collect-wait", type=int, default=8)
     ap.add_argument("--unique-suffix", action="store_true", help="规格名加稳定数字前缀，仅用于翻译后撞名复发")
     ap.add_argument("--execute", action="store_true", help="执行写操作；缺省仅只读预检")
@@ -245,7 +249,22 @@ def main():
 
     ok_ids = [x["source_id"] for x in manifest["items"] if x.get("guard_passed")]
     if ok_ids:
-        cmd = ["python3", "erp_api_client.py", "distribute", "--ids", ",".join(ok_ids), "--out", run_dir]
+        # 2026-12-03：distribute 已 fail-closed 要求 --category-map，编排链必须透传
+        cat_map = args.category_map
+        if not cat_map and args.category_default:
+            if "|" not in args.category_default:
+                raise RuntimeError("--category-default 格式应为 '类目ID链|类目名称链'，含 | 分隔")
+            cids, cnames = args.category_default.split("|", 1)
+            os.makedirs(run_dir, exist_ok=True)
+            cat_map = os.path.join(run_dir, "category_map_default.json")
+            with open(cat_map, "w", encoding="utf-8") as f:
+                json.dump({"*": {"categoryIds": cids.strip(), "categoryNames": cnames.strip()}},
+                          f, ensure_ascii=False)
+        if not cat_map:
+            raise RuntimeError("缺少 --category-map / --category-default：distribute 拒绝空类目铺货；"
+                               "先去 ERP 铺货弹窗选叶子类目，或全批同类目用 --category-default")
+        cmd = ["python3", "erp_api_client.py", "distribute", "--ids", ",".join(ok_ids),
+               "--category-map", cat_map, "--out", run_dir]
         if args.shop:
             cmd += ["--shop", args.shop]
         rc, output = run_step(cmd, env)

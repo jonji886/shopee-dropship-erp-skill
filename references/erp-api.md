@@ -71,7 +71,7 @@ python3 scripts/erp_api_client.py token decode
 | 采集箱列表 | `POST /item/center/queryErpItemListPage` | `pageNo`(从1起) `pageSize`(≤100) | 可选筛选见下 |
 | 发布记录 | `POST /item/distribute/queryLogs` | `pageNo` `pageSize` `startTime` `endTime`(`YYYY-MM-DD HH:mm:ss`) `fromPlatformList` `toPlatformList` | **时间间隔≤1个月**，缺时间报"时间不能为空" |
 | 店铺列表 | `POST /index/platformShop/getPlatformShops` | `pageNo` `pageSize`；`platform`(可选，轻出海=`shopees`) | 本账号 16 家，其中有效授权 8 家、轻出海商户店 1 家 |
-| 铺货提交（写） | `POST /item/distribute/batchPublish` | `distribItemVos` `distributionTotalNum` `publishConfig`(可选) | **写操作**；商品用 `numIid`(ERP内部ID)，目标必须是轻出海商户店；每批≤4个 |
+| 铺货提交（写） | `POST /item/distribute/batchPublish` | `distribItemVos` `distributionTotalNum` `publishConfig`(可选) | **写操作**；商品用 `numIid`(ERP内部ID)，目标必须是轻出海商户店；每批≤4个；`categoryIds`/`categoryNames` 必须非空，禁止空数组 |
 | 店铺铺货配置 | `POST /item/distribute/getPlatformShopPuhuoSetting` | `shopId` `platform` | 弹窗打开时按店查询（单店） |
 | 店铺铺货配置(列表) | `POST /item/distribute/getPlatformShopPuhuoSettingList` | `shopIdList` `platform`(按源码推断) | 点「开始铺货」时查询（多店）；实际调用已实测成功 |
 | 商品类目树 | `POST /item/distribute/categoryTree` | `platform` `sellerId`(可选 `parentCategory`/`cName`) | 弹窗打开时加载，类目确认用 |
@@ -87,12 +87,14 @@ python3 scripts/erp_api_client.py token decode
     "sourceSellerId": "",
     "targetSellerId": "<轻出海商户店 sellerId>",
     "targetSellerNick": "<店铺名>",
-    "categoryIds": [],
-    "categoryNames": []
+    "categoryIds": "101,102,103",
+    "categoryNames": "配饰,发饰,发夹"
   }],
   "distributionTotalNum": 1
 }
 ```
+- `categoryIds`/`categoryNames` 是**逗号拼接的级联选择路径**（前端 Cascader `onChange` 把 `values/labels` 用 `join(",")` 得到），必须是叶子类目路径，不能用空数组让 Shopee 自动归类。
+- **2026-12-03 事故**：`distribute` 旧实现写死 `categoryIds: [], categoryNames: []`，已发布 2 件商品被 Shopee PH 判 `Wrong Product Category` 搜索降权（945072330682 手机壳、947245899330 鸭嘴夹）；发布记录 `toCategoryName` 100% 为 `[]`。现 `distribute` 强制 `--category-map`，缺映射直接拒绝提交。
 - `publishConfig` 可选（`{weight, weightSet, packageLength, packageWidth, packageHeight, packageSet}`，来自「铺货设置」弹窗表单；不传则用 ERP 已保存默认）。
 - 每批 4 个（前端 `slice(4)` 循环 + Promise.all 并发；**客户端串行分批**，避免触发 707 限流）。
 - 提交返回 `{"data":null,"success":true}` **仅表示请求被接受**；不保证新 taskId 已创建。必须用 queryLogs 验证新任务，再查逐站终态。曾发布过的同一采集箱身份可能被静默去重。
@@ -164,9 +166,11 @@ python3 scripts/verify_publish.py --ids 932606971652 --start "2026-11-13 00:00:0
 #   有 货源ID→新platformItemId 映射时加 --platform-map，避免旧任务失败污染新品结论
 
 # Step5 铺货提交（写操作）：采集箱商品 → 轻出海商户店（接口直连，自动选首个商户店）
-python3 $SK distribute --ids 932606971652,927948469867 --out ./erp_data
+# 类目映射必填（无映射直接拒绝提交，防 Wrong Product Category）：
+# category_map.json: {"932606971652":{"categoryIds":"101,102,103","categoryNames":"配饰,发饰,发夹"}, ...}
+python3 $SK distribute --ids 932606971652,927948469867 --category-map ./category_map.json --out ./erp_data
 # 指定店铺（--shop 传轻出海商户店 sellerId；传非商户店会警告）
-python3 $SK distribute --ids 932606971652 --shop 123456789012345 --out ./erp_data
+python3 $SK distribute --ids 932606971652 --category-map ./category_map.json --shop 123456789012345 --out ./erp_data
 
 # Step5 选店铺辅助（只读查询，铺货目标预查）
 python3 $SK shops --platform shopees --out ./erp_data
@@ -188,7 +192,7 @@ python3 scripts/clean_title.py clean-all --size 100 --out ./erp_data # 批量扫
 - 已采集过的 offerId 幂等（重复提交算成功，不重复入库）；无效/已下架 ID 计 fail，需核对后重试或剔除。
 
 **distribute 命令内置行为（写操作，谨慎）**：
-- 自动完成「items 按货源ID取 numIid → shops 取首个轻出海商户店 → 构造 distribItemVos → 每批4个串行提交 batchPublish」；
+- 自动完成「校验 --category-map 覆盖全部货源ID → items 按货源ID取 numIid → shops 取首个轻出海商户店 → 构造带显式类目的 distribItemVos → 每批4个串行提交 batchPublish」；
 - 默认目标 = 首个有效轻出海商户店（与浏览器弹窗默认一致）；`--shop` 可指定，非商户店会警告但允许（风险自负）；
 - 清单里不在采集箱的货源ID会直接报错退出（先 collect 再 distribute）；
 - 返回 success 仅表示请求被接受；必须用 logs 验证出现新 taskId/platformItemId，再用 verify_publish 查逐站结果。
@@ -224,6 +228,7 @@ python3 scripts/clean_title.py clean-all --size 100 --out ./erp_data # 批量扫
 20. **sitePublishStatusList 异步回填**：发布任务提交后，平台二审+回填站点状态有延迟（实测数分钟）。刚提交立即查 `sites` 可能全空/全 SUCCESS，等 5–10 分钟再查才是终态；别在提交后立刻下"全成功"结论。
 21. **重发验收不能按货源ID直接汇总**：同一货源可同时返回新旧 taskId/platformItemId，旧失败会污染新品结论。用 `verify_publish.py --start <本次开始时间>`，最好再传 `--platform-map` 精确锁定新品。
 22. **固定输出文件会覆盖**：`sites_*`、`distribute_result.*`、`prepublish_guard_report.json` 都是通用名。重发用 `recollect_republish.py` 的独立 run 目录和逐品 guard 报告；验收用 `verify_publish.py` 的时间戳目录。
+23. **空类目 = Shopee 自动归类 = 降权风险（2026-12-03 VERIFIED）**：ERP 前端「一键批量铺货」强制先弹「确认商品类目」逐店选类目；接口直连若传 `categoryIds/categoryNames` 空数组，平台自行猜类目。实测 PH 站两件商品（手机壳、金属鸭嘴夹）被判 `Wrong Product Category` 搜索降权，顶层 status 仍是 success、7 站全 SUCCESS，`sitePublishStatusList` 无失败——**发布成功 ≠ 类目正确**。现 `distribute` 强制 `--category-map`，缺项在发任何写请求前退出。当前账号 `categoryTree`/`syncCategory` 查询返回空/「同步类目出现了异常」，类目 ID 需从 ERP 铺货弹窗人工读取，不要编造。
 
 ## 5. 回退
 

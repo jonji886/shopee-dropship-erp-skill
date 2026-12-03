@@ -237,6 +237,11 @@ def main():
     ap.add_argument("--pages", type=int, default=1, help="每个关键词的 1688 检索页数（默认 1）")
     ap.add_argument("--reuse-search", action="store_true",
                     help="复用已有 aibuy_data/kw_*.csv，不重新检索（快速重跑用）")
+    ap.add_argument("--category-map", default="",
+                    help="distribute 必填：货源ID -> {categoryIds,categoryNames} 的 JSON 文件")
+    ap.add_argument("--category-default", default="",
+                    help="全批同一类目时的快捷写法：'1,2,3|手机配件,手机壳,保护套'；"
+                         "会生成 '*' 通配映射文件，省去逐款填 ID")
     ap.add_argument("--yes", action="store_true", help="确认执行写操作（collect/distribute）")
     ap.add_argument("--dry-run", action="store_true",
                     help="只跑到定稿+选品闸门，不写 ERP")
@@ -488,9 +493,27 @@ def main():
         return 2
 
     # ---------- 铺货提交 ----------
+    # 2026-12-03：distribute 新增 --category-map 必填闸，编排链必须透传，
+    # 否则整批在最后一步 sys.exit（此前 run_batch 未传，纪律规定的唯一入口被自己打死）。
+    cat_map = a.category_map
+    if not cat_map and a.category_default:
+        if "|" not in a.category_default:
+            print("--category-default 格式应为 '类目ID链|类目名称链'，含 | 分隔")
+            return 2
+        cids, cnames = a.category_default.split("|", 1)
+        os.makedirs("./erp_data", exist_ok=True)
+        cat_map = "./erp_data/category_map_default.json"
+        with open(cat_map, "w", encoding="utf-8") as f:
+            json.dump({"*": {"categoryIds": cids.strip(), "categoryNames": cnames.strip()}},
+                      f, ensure_ascii=False)
+    if not cat_map:
+        print("[run_batch] 缺少 --category-map / --category-default："
+              "distribute 已 fail-closed 拒绝空类目铺货（Wrong Product Category 降权）。"
+              "先在 ERP 铺货弹窗选定叶子类目，再传映射文件；或全批同类目时用 --category-default。")
+        return 2
     with timer.phase("Step5 铺货提交"):
         run([PY, "scripts/erp_api_client.py", "distribute", "--ids", ",".join(ids),
-             "--out", "./erp_data"], "distribute", check=False)
+             "--category-map", cat_map, "--out", "./erp_data"], "distribute", check=False)
 
     # ---------- T2 task_id 贯通：distribute 已建/重开台账任务，按货源反查并续写 JSONL ----------
     from task_logger import TaskLogger

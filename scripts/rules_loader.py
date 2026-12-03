@@ -128,6 +128,35 @@ def load_redline(path: Path | str | None = None, *, use_cache: bool = True) -> d
     return data
 
 
+# 风险等级最高的三组：标题/SKU/主图 OCR 命中即 FAIL。
+# 与「液体化工/带电/食品」等品类禁入分开——那些由 select_gate 在选品期判，
+# 这里三组是知识产权/假冒，贯穿全链路三处闸门，单一真源避免口径漂移。
+IP_BRAND_GROUPS = ("IP联名/卡通形象", "品牌名", "品牌风格借势")
+
+# 标题营销/时效/风格词同样是判定型红线（2026-12-03 新增）：
+# 选品闸扫全部 redline 组，标题闸/发布闸必须显式带上这一组，避免口径漂移。
+TITLE_HYPE_GROUPS = ("标题营销/时效/风格词",)
+
+
+def redline_text_hits(text: str, groups=None) -> dict[str, list[str]]:
+    """扫描文本里的 IP/品牌/借势词，返回 {组名: [命中词]}。
+
+    2026-12-03 BR 侵权警告后统一：select_gate / title_compliance /
+    prepublish_guard 共用这一份匹配逻辑，避免「选品闸认识 KT，标题闸不认识」。
+    """
+    s = str(text or "").lower()
+    if not s:
+        return {}
+    groups = groups or IP_BRAND_GROUPS
+    rules = load_redline().get("redline", {})
+    out: dict[str, list[str]] = {}
+    for g in groups:
+        hit = sorted({w for w in rules.get(g, []) if w and w.lower() in s})
+        if hit:
+            out[g] = hit
+    return out
+
+
 def summary() -> dict:
     cats = load_taxonomy()
     red = load_redline()
@@ -140,6 +169,7 @@ def summary() -> dict:
         "redline_words": sum(len(v) for v in red["redline"].values()),
         "spec_2d_words": len(red.get("spec_2d", [])),
         "junk_words": len(red.get("junk_words", [])),
+        "title_hype_words": len(red["redline"].get(TITLE_HYPE_GROUPS[0], [])),
         "categories": [c["id"] for c in cats],
     }
 

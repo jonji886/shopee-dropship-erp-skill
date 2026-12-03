@@ -32,12 +32,103 @@
 **为什么必然发生**：1688 货源标题的写法就是"关键词全都要"，而本链路的标题是**原样直译**上线的。
 Step 4.6 的 `clean_title.py` 只清平台名和行话（亚马逊/跨境/批发），**管不了品类堆叠**——这就是缺口。
 
+## 1.1 案例二：品牌借势被判定性假冒（VN 站，2026-12-01）
+
+同一天同一批货，越南站收到的是**另一类**违规：
+
+> Thông báo: Sản phẩm của bạn đã bị tạm khóa ... vì lý do: **BPPB - Hàng giả/nhái**
+> （商品被临时锁定，原因：假冒/仿品）
+
+被判标题（越南语原文）：
+
+```
+2025 Mới Thanh Lịch Phong Cách Chanel Cao Cấp Kẹp Móng Vuốt Lớn Cho Nữ
+Lưng Đầu Kẹp Cà Mập, Kẹp Tóc Updo Thanh Lịch, Phụ Kiện Tóc
+```
+
+触发点是 **`Phong Cách Chanel`（香奈儿风格）**。1688 原题大概率写的是「小香风」——
+中文里是"风格"，机翻后是"品牌"，平台按 **假冒（counterfeit）** 处理，比 319E 重一级。
+
+**这两个案子必须分开处置**：
+
+| | TH 319E | VN BPPB |
+|---|---|---|
+| 触发 | 标题多品类词 | 标题含品牌名/借势词 |
+| 性质 | 关键词堆砌（可整改） | 知识产权/假冒（累计扣分、可封店） |
+| 处置 | 改单品类标题 → 3 工作日复审 | **立即去品牌词**，优先于一切 |
+| 闸门 | `SPAM_MULTI` | `BRAND_RISK` |
+
+**为什么原先漏了**：`rules/redline.toml` 的「品牌名」只有 6 个冷门牌（Godrej/VANZO/
+Cmall/ShopWithJoy/STABILO/FOXDRY），**没有 Chanel、没有"小香风"**，所以它完整穿过了
+选品闸 → 标题清洗 → 发布闸三道门。2026-12-01 已补 91 个品牌 + 21 个借势词，并让
+`title_compliance.py` 直接复用同一张表（单一真源，避免两套标准打架）。
+
+## 1.2 案例三：类目错放导致搜索降权（PH 站，2026-12-03）
+
+邮件原文关键句（中）：
+
+> 您的商品 ... 已被降低搜索排序，因为 **Wrong Product Category**。
+> 前往卖家中心 > 我的商品 > 违规标签 > 编辑商品信息 > 重新提交，团队将再次审核。
+
+被判的两件商品（均 2026-12-01 11:08/11:32 铺货，7 站全部返回 SUCCESS）：
+
+| 货源ID | 商品 | ERP 发布记录 |
+|---|---|---|
+| 945072330682 | 荣耀400SMART 带镜头膜手机壳 | `toCategoryId=[]`, `toCategoryName=[]`, `sitePublishStatusList` 7/7 SUCCESS |
+| 947245899330 | 亮银色金属冲浪板鸭嘴夹 | 同上 |
+
+**根因（VERIFIED）**：`scripts/erp_api_client.py distribute` 旧实现把 `distribItemVos[].categoryIds/categoryNames` 写死为空数组。ERP 前端「一键批量铺货」实际会先弹「确认商品类目」逐店选择类目才允许提交（前端源码 `confirm` 按钮校验 `categorySelections` 全覆盖，否则提示"请为所有店铺选择商品类目"）。空数组让 Shopee 自行猜测类目，猜错后只降权、不报发布失败——`logs` 顶层 success 和 `sitePublishStatusList` 都看不出异常。
+
+**闸门**：`erp_api_client.py distribute --category-map <json>` 强制每个货源ID有非空 `categoryIds`/`categoryNames`，缺项在任何写请求前退出（测试锁：`test_distribute_requires_category_map`）。
+
+**线上纠正**：在 Shopee 卖家中心「我的商品 → 违规」编辑类目并重新提交；或 ERP「Shopee轻出海-在线商品」行内编辑抽屉改类目（若该类目字段可编辑，操作前确认）。**不要用 distribute 重发**，那会造出其余 6 站重复 listing 且旧违规不回滚。
+
+## 1.3 案例四：BR 站侵权/假冒整店警告（2026-12-03，SKU 名与图内文字）
+
+邮件原文关键句（中）：
+
+> Shopee平台在核查过程中发现，您的店铺近期多次上架涉嫌侵犯知识产权或销售假冒伪劣商品……
+> Shop ID: 1936876299 / Shop Name: jingshan_shop.br
+> 5 个自然日内：① 对店铺内所有商品进行全面自查；② 主动下架并删除所有侵权、假冒及存在疑问的商品。
+
+**这次不是标题问题**：`ERP 在线商品` 231 条标题逐条扫红线，0 条命中；13 条命中在 **SKU 规格名**
+（`KT/Kitty/海绵宝宝/轻松熊/克罗心/水冰月/小香风/爱马仕橙/蒂芙尼蓝`），另有 2 条在**主图 OCR 文字**
+（`高端原版定制 博主同款`、`网红同款`）。这 14 条完整穿过选品闸、标题清洗、发布闸——
+因为当时三处判定口径不一致：
+
+| 位置 | 事故前 | 2026-12-03 修复 |
+|---|---|---|
+| 选品闸 `select_gate.py` | 只扫标题；词表无 KT/Kitty/轻松熊/克罗心/水冰月 | 词表补齐别名，三组（IP/品牌/借势）共用 `rules/redline.toml` |
+| 标题闸 `title_compliance.py` | 只扫标题的「品牌名+借势」，**不扫 IP 组、不扫 SKU 名** | 三组全扫；`check_skus()` 命中即 `SKU_REDLINE` FAIL |
+| 发布闸 `prepublish_guard.py` | SKU 只扫 IP 组；主图只看中文/英文占比，不看 OCR 词 | SKU 扫三组 + `skuName`；标题扫三组；主图 OCR 命中 `pic_text_redline` FAIL |
+
+**共同真源**：`scripts/rules_loader.py::redline_text_hits()`，三处闸门调用同一函数。
+改词只改 `rules/redline.toml`。回归锁：`tests/unit/test_rules_sync.py`。
+
+**处置结果（VERIFIED）**：15 条命中商品经 `off_shelf_api.py --execute` 提交下架，
+接口轮询 progress=100、successSize=15/failSize=0，重拉 onsale 列表逐条验收 15/15 消失（231→216）。
+**下架 ≠ 删除**：Shopee 侧彻底删除仍需卖家中心人工操作，ERP 无删除在线商品的接口；不要声称已删除。
+
+## 1.5 案例五：营销/时效/风格词前置拦截（2026-12-03）
+
+用户在「Shopee轻出海-发布记录」看到 4 条已发布标题：`2024新款…`、`热销 ins风…`、`Ins风韩国风 新款…`、`高级感小众设计感…`。
+本地 `title_compliance.py --text` 实测 **4/4 FAIL**，但主因是 `SPAM_MULTI`（3–5 个品类词）；这三个词本身只是 WARN/无提示，会穿过前置闸上线。
+
+规则依据：Shopee 官方《如何优化商品上架信息》（马帮帮助中心转载原文，2026-08-19 更新）明令「不要在商品名称中添加主观性言论和促销信息，例如：热门商品，畅销，特价，免运费或价格等」「不要使用与商品无关的词汇，避免关键词滥用」；MY Seller Education 1544 要求标题/描述「no irrelevant or excessive search terms」。
+- `热销` ≈ 官方举例的「畅销」→ 必删；
+- `2024新款` 在 2026 年是过期时效声明 → 必删（没有查到明文禁年份，按官方原则判 INFERRED，但零搜索收益+误导风险）；
+- `ins风 / 韩国网红` 是社交平台借势，不是产品属性；`网红同款 / ins同款` 原就在「品牌风格借势」红线 FAIL → 整组前置拦掉。
+- 妙手跨境学院 2026-12-01 文章把「不堆促销词、核心词前置前 30 字符、六道自查线」作为实操规范（第三方口径，前 30 字符 70% 权重非官方明文）。
+
+**修复**：`rules/redline.toml` 新增「标题营销/时效/风格词」组；`clean_title.py` 清洗时删除；`title_compliance.py` 出 `TITLE_HYPE` FAIL；`prepublish_guard.py` 出 `title_hype` FAIL；`select_gate.py` 因扫全部红线组自动在 collect 前拦住。**三闸同源，禁止只在前一个闸提示、后一个闸放行。**
+
 ## 2. 判定规则（机器可执行版 = `scripts/title_compliance.py`）
 
 | code | 触发条件 | 级别 |
 |---|---|---|
-| `SPAM_MULTI` | 标题含 **≥3 个不同"品类词"**（同义词分别计：发夹/发饰/头饰 算 3 个） | FAIL |
-| `SPAM_MULTI` | 恰好 2 个品类词 | WARN（再叠一个就触线） |
+| `BRAND_RISK` | 标题含品牌名（Chanel/Gucci/爱马仕…）或借势写法（小香风/明星同款/原版/正品/高仿） | FAIL |
+| `TITLE_HYPE` | 标题含营销/时效/风格词（`热销/爆款/新款/2024新款/ins风/韩国网红/高级感/百搭…`），词表在 `rules/redline.toml`「标题营销/时效/风格词」组 | FAIL（2026-12-03 新增） |
+| `SPAM_MULTI` | 标题含 **≥2 个不同"品类词"**（同义词分别计：发夹/发饰/头饰 算 3 个） | FAIL |
 | `SPAM_REPEAT` | 同一品类词出现 **≥3 次**（Shopee 明文阈值） | FAIL |
 | `SPAM_PLATFORM` | 亚马逊/ebay/速卖通/Lazada 等平台名 | FAIL |
 | `SPAM_JARGON` | 批发/现货/可定制/跨境/外贸/wholesale/in stock | FAIL |
@@ -46,6 +137,8 @@ Step 4.6 的 `clean_title.py` 只清平台名和行话（亚马逊/跨境/批发
 | `SPAM_BOOST` | 爆款/热销/网红/高级感/包邮 ≥3 个 | WARN |
 | `SKU_LEN` | 规格名 >20 字符（机翻截断后撞名的前置信号） | WARN |
 | `SKU_MULTI_NOUN` | 颜色规格里混入品类名词 | WARN |
+| `SKU_REDLINE` | SKU 名命中 IP/品牌/借势词（KT/小香风/爱马仕橙…） | FAIL（2026-12-03 新增） |
+| `pic_text_redline` | 主图 OCR 文字命中 IP/品牌/借势词（网红同款/高端原版定制） | FAIL（2026-12-03 新增） |
 
 用法：
 
@@ -116,8 +209,8 @@ ERP 的 distribute 是**创建新任务**，不是更新已有商品（见 erp-a
 
 | 站 | 观察 | 状态 |
 |---|---|---|
-| TH | 319E 对"多品类词并存"敏感；邮件双语，违规码带中括号 | VERIFIED（本案） |
-| VN | 长标题更易触发 `Name/Option name translate failed`，与堆砌高度相关 | VERIFIED（历史发布记录） |
+| TH | 319E 对"多品类词并存"敏感；邮件双语，违规码带中括号；**2 个品类词也会被判**（2026-12-01 批量 8 封实证） | VERIFIED（两次实测） |
+| VN | ① 长标题更易触发 `Name/Option name translate failed`，与堆砌高度相关；② **标题含品牌（含机翻出来的 `Phong Cách Chanel`）直接按 BPPB 假冒锁定**，比 319E 重 | VERIFIED（历史发布记录 + 2026-12-01 邮件） |
 | BR/MX | 多规格品的"规格选项名称重复"多为机翻截断撞名，与标题堆砌同源 | VERIFIED（历史） |
 | MY/PH/ID/TW/SG | 未单独统计 | UNKNOWN |
 

@@ -101,7 +101,7 @@ def mock_env(tmp_path, monkeypatch):
 
 def args_for(out, **kw):
     ns = SimpleNamespace(token="", out=str(out), ids="", ids_file="", page=1, size=100,
-                         unclaimed=False, limit=None, shop="", force=False)
+                         unclaimed=False, limit=None, shop="", force=False, category_map="")
     for k, v in kw.items():
         setattr(ns, k, v)
     return ns
@@ -160,11 +160,38 @@ D_ROUTES_OK = {
 }
 
 
+def _write_category_map(tmp_path, mapping):
+    p = tmp_path / "category_map.json"
+    p.write_text(json.dumps(mapping, ensure_ascii=False), encoding="utf-8")
+    return str(p)
+
+
+def test_distribute_requires_category_map(mock_env, tmp_path):
+    """2026-12-03 Wrong Product Category 回归锁：空类目必须在任何写请求前被拒。"""
+    mock = mock_env[0](D_ROUTES_OK)
+    with pytest.raises(SystemExit) as ex:
+        E.cmd_distribute(args_for(tmp_path, ids="O1"))
+    assert "缺少 --category-map" in str(ex.value.code)
+    assert len(mock.write_calls("batchPublish")) == 0
+
+
+def test_distribute_rejects_partial_category_map(mock_env, tmp_path):
+    mock = mock_env[0](D_ROUTES_OK)
+    cmap = _write_category_map(tmp_path, {"O1": {"categoryIds": "1,2", "categoryNames": "配饰,发饰"}})
+    with pytest.raises(SystemExit):
+        E.cmd_distribute(args_for(tmp_path, ids="O1,O2", category_map=cmap))
+    assert len(mock.write_calls("batchPublish")) == 0
+
+
 def test_distribute_happy_ledger_chain(mock_env, tmp_path):
     store = mock_env[2]
     mock = mock_env[0](D_ROUTES_OK)
-    E.cmd_distribute(args_for(tmp_path, ids="O1"))
+    cmap = _write_category_map(tmp_path, {"O1": {"categoryIds": "1,2", "categoryNames": "配饰,发饰"}})
+    E.cmd_distribute(args_for(tmp_path, ids="O1", category_map=cmap))
     assert len(mock.write_calls("batchPublish")) == 1
+    body = mock.write_calls("batchPublish")[0][1]
+    assert body["distribItemVos"][0]["categoryIds"] == "1,2"
+    assert body["distribItemVos"][0]["categoryNames"] == "配饰,发饰"
     t = store.find_by_offer("O1")[-1]
     assert t["status"] == "SUBMITTED"
     assert [e["event_type"] for e in store.events(t["task_id"])][:3] == \
@@ -176,8 +203,9 @@ def test_distribute_write_timeout_recovery_pending(mock_env, tmp_path):
     routes = {k: v for k, v in D_ROUTES_OK.items()}
     routes["/item/distribute/batchPublish"] = "timeout"
     mock = mock_env[0](routes)
+    cmap = _write_category_map(tmp_path, {"O1": {"categoryIds": "1,2", "categoryNames": "配饰,发饰"}})
     with pytest.raises(SystemExit) as ex:
-        E.cmd_distribute(args_for(tmp_path, ids="O1"))
+        E.cmd_distribute(args_for(tmp_path, ids="O1", category_map=cmap))
     assert ex.value.code == 4
     assert len(mock.write_calls("batchPublish")) == 1      # 写请求零重放（红线）
     t = store.find_by_offer("O1")[-1]

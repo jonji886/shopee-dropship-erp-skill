@@ -1,5 +1,12 @@
 ---
 name: shopee-light-listing
+slug: shopee-dropship-erp-skill
+version: 2.2.0
+displayName: Shopee 轻出海铺货（快递助手ERP跨境版 + LinkFox选品）
+summary: Shopee 轻出海铺货全链路技能：接口取候选打分→1688现货匹配→ERP批量采集→铺货提交→发布成功率统计与失败归因闭环，含标题合规闸与红线硬闸
+license: MIT
+homepage: https://github.com/jonji886/shopee-dropship-erp-skill
+tags: [电商运营, 跨境电商, Shopee, ERP, 选品]
 description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨境版(erp.kuaidizs.cn) + Shopee轻出海』模式：默认用 LinkFox 直拉 Shopee 真实在售 listing（sold/payment/rating，模式B）取候选（用户指定免费/LinkFox不可用时回退1688遨虾(aibuy)Shopee区域榜单，模式A）→AI按评分规则自动判定最优商品→接口关键词/图搜自动匹配1688现货→ERP接口批量链接采集→公共采集箱接口对账→接口自动铺货至Shopee轻出海→发布记录接口统计成功/审核中/失败与失败原因；支持已发布商品删除重采重发、按新任务逐站验收及浏览器稳健下架。当用户要给Shopee轻出海/Shopee代运营供货铺品、批量上传1688货源到Shopee轻出海、测批量发布成功率、按榜单自动选品采集铺货时使用。不适用于其他ERP、Shopee自营店铺、Lazada/TikTok等其他平台铺货。选品与铺货全自动执行，仅ERP登录/短信验证码/支付由用户接管；硬红线（品牌侵权、动漫卡通/影视IP联名如Hello Kitty/迪士尼/漫威/宝可梦、液体化工、带电、食品保健医疗、宗教、易碎、活体）由AI按标题+主图自动剔除，拿不准的品跳过不发。Step1/2 用只读接口取候选（默认 LinkFox MCP，回退遨虾 mtop）、Step3-6 全部用 ERP 接口采集/对账/铺货/统计（个人低频、复用浏览器登录态不绕登录；collect/distribute 写操作仅提交点名清单）。"
 ---
 
@@ -47,7 +54,7 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 
 **动作分层（全自动选品铺货，仅登录类人工接管）：**
 - **AI自动（Agent直接做，不再停下来问人）**：拉候选（默认 LinkFox 需求数据，回退遨虾榜单）、按评分规则判定最优商品、红线自动剔除、倒挂/拥挤自动过滤、接口匹配1688现货、采集、对账、勾选店铺、沿用模板、提交铺货、发布记录统计。
-- **硬红线自动阻断（不发布，直接跳过该品）**：品牌侵权、动漫卡通/影视IP联名（Hello Kitty/迪士尼/漫威/宝可梦/奥特曼等，标题+主图双查）、液体/膏体/化工、电池/带电、食品/保健/医疗、宗教敏感、超重易碎、活物种苗、多规格组合品（卷材/管材/多尺寸类，SKU价差必超7倍）；规则见 selection-rules.md。命中或认不准的品跳过，不提交。
+- **硬红线自动阻断（不发布，直接跳过该品）**：品牌侵权、动漫卡通/影视IP联名（Hello Kitty/迪士尼/漫威/宝可梦/奥特曼等）、液体/膏体/化工、电池/带电、食品/保健/医疗、宗教敏感、超重易碎、活物种苗、多规格组合品（卷材/管材/多尺寸类，SKU价差必超7倍）；规则见 selection-rules.md。**三处必查（2026-12-03 BR 事故后强化）**：标题、SKU 规格名（`skuName` 与 `valueName` 双字段）、主图 OCR 文字，共用 `rules/redline.toml` 的 IP/品牌/借势三组；只查标题等于没查。命中或认不准的品跳过，不提交。
 - **人工批准（默认代码级拦截，非人工显式授权不得执行）**：C 类结构修复（single_tier/price_cap/unify_pic，删SKU/改层级/抹变体映射）——`repair_erp_item.py` 默认拒绝（退出码 2），仅编排链（run_batch `--yes` / recollect_republish `--execute` 已代传 `--approve`）或人工单独确认影响面后显式加 `--approve` 才执行；AI 不得自行扩大 `repair_safety.ALLOWED_FIELDS`。
 - **人工接管（Agent不得代做）**：ERP登录、短信/验证码、支付。
 
@@ -65,7 +72,7 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 - **浏览器（各步兜底）**：始终先 `bu.snapshot()` / `bu.find()` 观察拿到 ref 再动作；导航或翻页后旧 ref 失效，必须重新观察。
 - 所有 ERP 页面都是登录态 + 前端动态渲染。遇到 `blocked=auth`、跳转登录页、验证码，**立即** `interaction.request_action(type="browserControl")` 请用户接管，不要文本求登录、不要绕登录。
 - 不存储、不输入任何账号密码；登录态由用户在浏览器里完成。
-- **【批量铺货纪律·2026-12-01】目标 ≥10 款一律走 `scripts/run_batch.py` 一键编排，禁止 Agent 手工串 20+ 个临时脚本。** 脚本已内置：候选打标排序→选品闸→collect→对账→**用 ERP 真 picUrl 打标**→prepublish_guard→自动修规格名/价差/标题→换候选自愈→逐站验收→自动计时。2026-12-01 MY50 任务手工串脚本跑 86 分钟，其中约 24 分钟纯属"闸门拦下→人工找 offer→重采重发"的返工循环，正是脚本已自动化的部分。仅当用户明确要求调试单步、或脚本接口失效时才手工执行对应子命令。
+- **【批量铺货纪律·2026-12-01】目标 ≥10 款一律走 `scripts/run_batch.py` 一键编排，禁止 Agent 手工串 20+ 个临时脚本。**（2026-12-03 补充：必须传 `--category-map` 或 `--category-default`，否则编排链会在 Step5 铺货提交处直接退出；两类参数已由脚本透传给 distribute。） 脚本已内置：候选打标排序→选品闸→collect→对账→**用 ERP 真 picUrl 打标**→prepublish_guard→自动修规格名/价差/标题→换候选自愈→逐站验收→自动计时。2026-12-01 MY50 任务手工串脚本跑 86 分钟，其中约 24 分钟纯属"闸门拦下→人工找 offer→重采重发"的返工循环，正是脚本已自动化的部分。仅当用户明确要求调试单步、或脚本接口失效时才手工执行对应子命令。
 - **【候选余量纪律·2026-12-01】** 因发布合规判定只能在 collect 后（真图/SKU/价差），选品池要预留淘汰余量：`run_batch --count N` 的干净候选池应 ≥ N×1.3（脚本替补池已按 30% 预留）。候选挖尽就如实停在合格数，**不放宽红线凑数**——40 款干净可发优于 50 款含 10 款带风险（下架/扣分成本远大于 10 款铺货收益）。
 - 结算价模板（默认 `来源价×150% + 3.00 − 0.00`，2026-11 校准口径；旧的按比例 130% 再 +5.00 元模板已废弃）由用户在ERP内预先配置，本流程沿用，不每次重算；依据见 selection-rules.md 第四节。
 
@@ -78,7 +85,7 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
   - 走：Step4.6 `clean_title` + `title_compliance` 硬闸（退出码 1 弃）→ `img_grade` D/C 级**优先换干净 offer**（不跑 aidge 修图）→ `fix_stock` → `prepublish_guard` → distribute。
   - 跳过：Step4.7 LLM 语义改写三件套、`aidge_client` matting/remove、`market_scan`/`settlement_grade` 深度体检（类目级体检 Step0.5 仍必做，那是批次级不是单品级）。
 - **Hero 档（每批 10-20 款）**：全流程含 Step4.7 三件套 + aidge 修图 + `settlement_grade` 调价体检。
-  - **入选资格（数据说话，不凭感觉）**：T+7 曝光≥100 且（有点击或加购）；或 T+20 有成交；或用户点名。仅凭"我觉得这个标题差"不给升档。
+  - **入选资格（数据说话，不凭感觉）**：T+7/T+20 有成交；或 ERP 报表显示利润为正；或用户点名。曝光仅作归因参考、不作升档依据（2026-12-03 起）。仅凭"我觉得这个标题差"不给升档。
   - 升档动作：Step4.7 语义改写 → 「在线商品」编辑抽屉改线上标题 → 继续走 T+20 回流。
   - **Hero 修图 SOP（2026-11-26 P0-2 定稿，纪律移植自 TikTok 实测）**——仅当干净替代 offer 与图集内挑图都不可行时才修：
     1. `aidge_client.py remove --url <图> --non-object 3,4 --out <本地>`（0.025元/张；实测全清）或 `matting`（换白底 0.002元/张；⚠️挂架/场景图慎用，会把非商品元素抠掉）。
@@ -166,7 +173,7 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
 - **接口（默认）**：对 Step4.5 放行的清单逐条清洗标题
   `python3 scripts/clean_title.py clean --num-iid <ERP内部ID>`（单条）
   或批量扫采集箱：`python3 scripts/clean_title.py clean-all --out ./erp_data`。
-  自动剔除：平台名（亚马逊/Amazon/ebay/Etsy/wish/速卖通/AliExpress，任意位置）+ 行话前缀（跨境/外贸/出口/海外/原单/尾单/专供/代发，仅开头连续）；保留产品词（90L/大容量/材质/品类名）。
+  自动剔除：平台名（亚马逊/Amazon/ebay/Etsy/wish/速卖通/AliExpress，任意位置）+ 行话前缀（跨境/外贸/出口/海外/原单/尾单/专供/代发，仅开头连续）+ **营销/时效/风格词（热销/爆款/新款/2024新款/ins风/韩国网红/高级感/百搭…，任意位置，词表同源 `rules/redline.toml` 的「标题营销/时效/风格词」组）**；保留产品词（90L/大容量/材质/品类名）。
 - **先 dry-run 看效果**：`--dry-run` 只显示不写入，确认清洗规则不误删产品词后再正式执行。
 - **【新增·2026-11-17】品类堆叠检查（clean_title 之后必跑，治 319E 下架）**：`clean_title.py` 只清平台名和行话，**管不了品类堆叠**——1688 标题天生把"发夹/发饰/头饰/刘海夹"全写上，直译上线就被判 [319E] Keyword Spam（TH 站实测已下架一个品）。改完标题后再过一道：
   ```bash
@@ -174,7 +181,9 @@ description: "Shopee 轻出海铺货实操，仅适用于『快递助手ERP跨�
   python3 scripts/title_compliance.py --lang th --text "<目标语标题>"     # 目标语复检（中文干净≠泰/越干净）
   python3 scripts/title_compliance.py --csv ./erp_data/items.csv --col title  # 批量
   ```
-  退出码 **1 = 有 FAIL（≥3 个不同品类词，或同一品类词出现 ≥3 次），禁止 distribute**。规则与本案复盘见 `references/listing-compliance.md`。
+  退出码 **1 = 有 FAIL（≥2 个不同品类词，或同一品类词出现 ≥3 次，或含品牌/借势词，或含营销/时效/风格词），禁止 distribute**。规则与本案复盘见 `references/listing-compliance.md`。
+  **2026-12-01 收紧**：阈值从 ≥3 改为 **≥2**（TH 站 8 封 319E 邮件实证 2 个品类词即被判）；新增 `BRAND_RISK`（品牌名 + 小香风/同款/原版等借势写法），词表唯一真源=`rules/redline.toml`，与选品闸共用。
+  **2026-12-03 新增 `TITLE_HYPE`**：`热销/爆款/新款/2024新款/ins风/韩国网红/高级感/百搭…` 命中即 FAIL（官方禁主观性言论/促销信息/无关词，且占前 30 字符权重位）。`select_gate` 扫全部红线组、`title_compliance` 与 `prepublish_guard` 显式扫同一组——**前置三闸同步拦截，不允许"先发再改"**。
 - **线上标题边界（重要）**：ERP 采集箱标题改干净后，**已发布到 Shopee 站点的线上标题不会自动同步**（distribute 是创建新任务不是更新已有商品）。
   **要改线上标题，走「Shopee轻出海-在线商品」行内「编辑」抽屉**（2026-11-17 实测路径）：`在线商品` → 目标行右侧「编辑」→ 弹「编辑商品」抽屉 → 「基础信息」改「商品标题」（上限 60 字符）→ 保存。该抽屉**可改**：标题/描述/描述图/主图；**不可改**：商品编码、商品视频、尺码表、**规格名、规格值**、包装重量尺寸（横幅明写，输入框灰置）。保存不产生新的发布任务（`logs` 不会多一条），属"更新"不是"重发"。
   → 规格名/规格值要改，只能在**上架前**于采集箱修（`fix_sku_names.py`），或去 Shopee 站点后台编辑选项；线上已发布的改不了。
@@ -216,8 +225,9 @@ python3 scripts/llm_title_rewrite.py apply --tasks ./erp_data/rewrite_tasks.json
   # 或 --source-ids-file <清单文件>
   ```
   退出码 **0** 才允许 `distribute`；退出码 **1 禁止提交**。逐品拉采集箱详情本地预检（实测 157 个站点级失败全部可预判）：SKU数>0 / 规格名归一化唯一且≤20字符（治"规格选项名称重复"+翻译失败，命中→先跑 `fix_sku_names.py`）/ 属性层数≤2 / 价差≤3倍 / 库存 0–500000 / 标题无行话平台名（命中→`clean_title.py`）/ 主图非 sorry 占位 / **主图无中文（`pic_cn_text` FAIL，2026-11-19 图片语言策略：复用 `img_grade.py` 本地 OCR 分级，优先换干净 offer，救不回走 `aidge_client.py remove` 后重采）**。**2026-12-01 前移新增 FAIL（实测返工教训）**：规格名 IP 红线（`sku_ip_redline`，标题干净但 SKU 名带迪士尼/哆啦A梦等，词表复用 select_gate.REDLINE，命中弃品）、同层级变体图混用（`variant_pic_partial`，部分选项有图部分没图必报"图片数量不等于选项数量"整品 fail，常见缺图源=占位客服 SKU）；WARN 不阻断：标题>45字符（VN 翻译风险）、主图含英文/大段文字（C 级，瞄一眼是否促销字）、变体图不在主图集（`unify_pic` 属 C 类高风险修复：会损失变体区分度，代码级默认拦截，须确认影响面后 `repair_erp_item.py --approve` 才执行）、规格名长同构机翻撞名风险（`name_translation_collision_risk`：≥10 选项且平均 ≥8 字符时点名 `fix_sku_names --unique-suffix` 预防——中文唯一≠译文唯一，733744765017 首轮 6/7 站败于此）。报告落 `erp_data/prepublish_guard_report.json`。
-- **接口（默认，写操作）**：对已通过 prepublish_guard 的货源ID清单直接提交
-  `python3 scripts/erp_api_client.py distribute --ids <本次货源ID逗号分隔> --out ./erp_data`。
+- **【2026-12-03 新增·类目必填】distribute 前必须备好 `--category-map`**：ERP 前端「一键批量铺货」会先弹「确认商品类目」，为每个店铺选到叶子类目才允许提交；旧接口直连写死 `categoryIds:[], categoryNames:[]`，Shopee 自动归类，实测 PH 站 2 件商品（945072330682 手机壳、947245899330 鸭嘴夹）被判 `Wrong Product Category` 搜索降权，且顶层 status/7 站状态全 success，事后才发现。**无映射即拒绝提交，不许空数组蒙混**。映射 JSON 格式：`{"<货源ID>":{"categoryIds":"101,102,103","categoryNames":"配饰,发饰,发夹"}}`（前端 Cascader 的 `join(",")` 口径）。当前账号 `categoryTree`/`syncCategory` 实测返回空/异常，类目 ID 从铺货弹窗人工读取，不要编造。已上线商品改类目走 Shopee 卖家中心/ERP 在线商品编辑，不能用重发替代。
+- **接口（默认，写操作）**：对已通过 prepublish_guard 且备好类目映射的货源ID清单提交
+  `python3 scripts/erp_api_client.py distribute --ids <本次货源ID逗号分隔> --category-map ./category_map.json --out ./erp_data`。
   命令内置：采集箱按货源ID取 `numIid`（铺货接口必须用 ERP 内部ID）→ 自动预查并默认选**首个有效轻出海商户店**（`shopType=SHOPEE_MERCHANT`，与浏览器弹窗默认一致）→ 构造 `distribItemVos` → 每批4个串行提交 `POST /item/distribute/batchPublish`。返回 `success` **仅表示请求被接受，不证明新任务已创建**；必须查 logs 出现新 `taskId/platformItemId`，再查逐站状态。无新任务且该货源曾发布过时，按 Step 5.5 处理，不重复提交旧身份。
 - 需要指定店铺时 `--shop <轻出海商户店sellerId>`；传普通站点授权店会警告（不参与轻出海铺货，任务不会正常发布）。店铺可用 `shops --platform shopees` 预查（输出含轻出海商户店数）。
 - **提交前拦截自检（全自动，命中即剔除/重采/改配置/清洗标题，不提交）**：按 selection-rules 四附四道关卡执行——①选品价差预检（第一节第9条/第三节第4条，卷材/多尺寸/磅数分档类直接换品；标题含"可定制/印logo/刻字"的过四附关卡1可定制品三道检查——规格/模式/交付，定制驱动品跳过、能力标签品按标准款卖）；②采集后主图防盗链/404 检查（sorry 占位图、高度<32、404 先重采刷新再铺；**描述图接口取不到，此类失败后直接换同款，重采幂等不刷新**）；③库存统一写 9999（`fix_stock.py --source-ids`，**不要沿用来源库存**——1688 常是百万级、Shopee 限 50 万，实测此坑导致整品 FAIL）；④标题清洗（Step4.6，剔除平台名+行话前缀）。实测近1个月35条失败中21条（60%，含图片伴生记录为71%）可在此拦下。
@@ -226,7 +236,7 @@ python3 scripts/llm_title_rewrite.py apply --tasks ./erp_data/rewrite_tasks.json
 
 ### Step 5.5 已发布商品重发（fresh identity，写操作）
 - 同一货源曾发布过时，旧采集箱 `numIid` 可能被静默去重；换 erpCode、API/UI 重复铺货、下架旧品后再提交均不能替代本流程。
-- 先按 `references/republish-fresh.md` 在公共采集箱精确删除旧身份，再跑 `python3 scripts/recollect_republish.py --ids <货源ID> --out ./erp_data` 做只读预检；旧身份仍存在会中止。
+- 先按 `references/republish-fresh.md` 在公共采集箱精确删除旧身份，再跑 `python3 scripts/recollect_republish.py --ids <货源ID> --out ./erp_data` 做只读预检；旧身份仍存在会中止。**`--execute` 时必须同时传 `--category-map <json>` 或 `--category-default '1,2,3|手机配件,手机壳,保护套'`**（2026-12-03 起 distribute 已 fail-closed 拒空类目）。
 - 预检通过后加 `--execute`：重采取得新 numIid → 重新清洗标题/规格名/价差/库存 → 逐品 guard → 仅提交 PASS 项。重采会丢失旧修复，禁止复用旧修复结论。
 - 默认先确认新品任务和在线状态，再处理旧品；下架不等于删除，“产品重复”需另行定位重复 listing。
 
@@ -243,13 +253,19 @@ python3 scripts/llm_title_rewrite.py apply --tasks ./erp_data/rewrite_tasks.json
 **回流不再是"记得就填"**：排期与到期提醒已脚本化（`scripts/backflow.py`，离线台账，不联网）。
 ```bash
 python3 scripts/backflow.py sync --logs ./erp_data/publish_logs.csv   # 登记新发布成功品，自动排 T+7/T+20 复查日
-python3 scripts/backflow.py due                                       # 列出到期/逾期未填（退出码 1 = 有逾期）
-python3 scripts/backflow.py mark --source-id <货源ID> --stage t7 --exposure 120 --clicks 8 --orders 0
-python3 scripts/backflow.py judge                                      # 按阈值算 kill/培养/放大/观察
+python3 scripts/backflow.py due                                       # 只看订单字段；曝光缺失标 UNAVAILABLE，不产生逾期
+python3 scripts/report_import.py --input <报表.csv> --stage t20 --dry-run   # ERP 毛利润报表 → 台账（先预览）
+python3 scripts/report_import.py --input <报表.csv> --stage t20        # 确认后写入
+python3 scripts/backflow.py mark --source-id <货源ID> --stage t20 --data-source erp_report --orders 0 --profit -12.5
+python3 scripts/backflow.py judge --dry-run                            # 先预览，不写台账
+python3 scripts/backflow.py judge                                      # 订单优先三态判定
 python3 scripts/backflow.py stats                                      # 判定分布 + 赢家清单 + 官方 KPI 对齐
 ```
 - 数据仍要人工从 **Shopee 轻出海卖家后台（商品表现/生命周期看板）** 抄（无接口），但不用再记哪天该看哪款。
-- 判定阈值：T+20 有成交→**放大**（进第二批方向池）；T+20 无曝光无转化→**kill**（走 `off_shelf.py` 下架换品）；T+7 曝光≥100 无单→**培养**（改主图/调价后看 T+20）；T+7 曝光<100→**观察**（疑未入池，连续两周期仍<100 换主图强制重收录）。
+- **【2026-12-03 事故修复】判定阈值改为订单优先三态**：T+7/T+20 有成交→**放大**；T+20 明确 0 单 + 曝光≥100→**培养**；T+20 明确 0 单 + 曝光<100→**kill**；T+20 明确 0 单但**无曝光数据**→**未判_保留**（禁止 kill）；订单字段为空→**待回流**（曝光不能替代订单做决策）。
+  - 事故证据：旧规则把 250 款全空台账判成 **250 kill**（`judge` 把空串 `''` 当 0）。回归锁见 `tests/unit/test_backflow_judge.py`。
+  - **曝光退出判定链**：Shopee 卖家后台登录不可用时曝光不可得，一律标 UNAVAILABLE，**绝不填 0**。填 0 会把未入池误判成已入池低曝光。
+  - **主数据源改为 ERP 跨境版** `#/cross/report/grossProfit`「按订单商品」维度（订单数/销量/订单金额/成本/利润/利润率），比曝光更贴近业务目标；`data_source` 列记录来源（erp_report / shopee / none）。
 - **纪律教训（2026-11-12 实测）**：241 款发布成功品从未做过任何回流复盘，`backflow.py sync` 首跑即揪出 300+ 逾期未填——"铺完就不管"是零出单后无法归因的直接原因。
 
 **入池体检（2026-11-19 新增，移植 tiktok 破零三闸；原"疑未入池"观察规则提前到上架后 48h 强制体检）**：
@@ -288,12 +304,15 @@ python3 scripts/backflow.py index-stats        # 入池率分布 + 待换主图�
 | 7 | **distribute/UI success 但无新任务**：同一采集箱身份已发布过会被静默去重 | 查新 taskId/platformItemId；无则删除旧采集箱身份后重采，勿换码反复提交 |
 | 8 | **重发按货源ID验收混入旧任务** | 用 `verify_publish.py` 限定新任务时间窗/platformItemId |
 | 9 | **下架旧品仍报产品重复** | 下架≠删除；定位重复 listing，勿盲目重发 |
+| 9b | **品牌借势 → 定性假冒（比 319E 重一级）**：1688 写「小香风」→ 机翻成 `Phong Cách Chanel` → VN 判 `BPPB - Hàng giả/nhái`（2026-12-01 实测）。原 `redline.toml` 品牌表只有 6 个冷门牌，Chanel 完整穿过三道闸 | ①`rules/redline.toml` 已补 91 个品牌 + 21 个借势词（小香风/同款/原版/正品/高仿），选品闸与标题闸共用这一张表；②标题出现品牌/借势=FAIL，**优先级高于 319E**（假冒会累计扣分，319E 只下架）；③改法同 319E，但必须在平台给的最后期限前完成 |
+| 9c | **阈值过松导致整批炸弹**：原 `SPAM_MULTI` 阈值 ≥3，2026-12-01 铺的 30 款发饰 **30/30 全部命中**（4–6 品类词），当天就被平台批量判 319E | 阈值已收紧到 **≥2**；铺货前 `title_compliance` 退出码 1 一律不放行，不要用「先上再说、错了再改」赌平台巡查周期 |
 | 10 | **浏览器误选/假下架/超时重放** | 行内ID校验+真实菜单点击+搜索复查+进度文件；超时先查台账 |
 | 11 | **静默少图（第三方整图过滤）**：ERP/插件类"AI 采集优化"按词过滤是**整图丢弃**不是擦字，命中后无提示、无序号区分，图集变少但界面不报 | 采集后立刻 `erp_api_client.py imgcheck --snapshot` 记基线，铺货前 `imgcheck` 比对；**picUrl≡itemImgs[0]（231/231 实测），不能用 picUrl 判断首图是否被换** |
 | 12 | **标题品类堆叠被判 [319E] Keyword Spam 下架（2026-11-17 TH 实测）**：1688 标题天生写"发夹/发饰/头饰/刘海夹/礼盒"，直译上线＝一句话报 4–5 个品类，Shopee 判"标题含指向其他商品种类的词，或同种类用超 3 次"。`clean_title.py` 只清平台名和行话，**管不了这一类** | ①上架前：Step4.6 之后必跑 `title_compliance.py`（退出码 1 禁止 distribute），中文干净后**再按目标语复检**（「头饰」机翻成 `ผ้าโพกศีรษะ`＝头巾）。②已下架：在「在线商品」行内**编辑抽屉改标题**（可改），规格名改不了；**不能靠重发**（造其余 6 站重复 listing）。详见 `references/listing-compliance.md` |
 | 13 | **机翻把颜色名译成别的商品**：韩粉→`แป้งเกาหลี`（韩式粉饼）、雪芽→`สีสโนว์บัด`、雪牙→`ฟันหิมะ`。`prepublish_guard` 的 ≤20 字符只防"撞名"，防不了语义错乱 | 规格名上线前**逐个核对目标语语义**，颜色规格只许写颜色＋包装形态；`title_compliance.py --skus` 可扫出规格里的品类名词 |
 | 14 | **`updateErpItemByNumIid` 写后回读有延迟**（2026-12-01 实测）：改完规格名 2s 回读仍是旧值，`fix_sku_names.py` 误判"写未生效"，把 `recollect_republish` 卡在 `BLOCKED: fix_sku_names 失败`，实际已写成功 | 已修：回读改为轮询 4×6s，只有持续未变才判失败。手工排查时用 `queryDetailByNumIid` 间隔 ≥10s 复核，别信第一次回读 |
 | 15 | **公共采集箱已无行内"删除"按钮**（2026-12-01 改版）：行操作只剩「搜1688同款/认领」，`browser_collection_delete.py` 找行内"删除"文字必然 `no_delete_button` | 改走：去「未认领」筛选（下拉里取消勾选该来源）→ 按货源ID查询 → 勾**表头全选框**（行级复选框坐标不稳）→ 点「批量删除」→ 确认弹窗点「确认」。删完用 `items --ids` 验 total=0 |
+| 17 | **标题干净 ≠ 商品干净；SKU 名与主图文字才是侵权高发区**（2026-12-03 BR 店 jingshan_shop.br 收到整店侵权警告）：231 条在线品标题 0 命中，12 条在 SKU 名（`KT/Kitty/轻松熊/克罗心/水冰月/小香风/爱马仕橙/蒂芙尼蓝`），另 1 条 SKU 名带 `KT`、2 条在主图 OCR（`网红同款/高端原版定制`）共 15 条下架。三处闸门口径不一致是根因 | ① 词表唯一真源 `rules/redline.toml`，`rules_loader.redline_text_hits()` 三处共用；② `title_compliance.check_skus()` 命中 `SKU_REDLINE` FAIL；③ `prepublish_guard` 扫三组 + `skuName` + 主图 OCR（`pic_text_redline`）；④ 收到侵权警告按 `references/listing-compliance.md` 第 1.3 节处理；⑤ **下架不等于删除**，ERP 无在线商品删除接口，不要声称已删除 |
 | 16 | **BR 站"注册ID"属性必填**（2026-12-01 实测）：发饰类 6/7 站成功后，BR 单独失败于「"注册ID"属性为必填项」。这是巴西本地强制资质字段，非规格名/图片问题 | 无真实注册资质不要伪造。按单站点失败处置：接受 6/7，或补齐真实资质后整品重发 |
 
 > 根因归类（12 个站点失败实测）：多规格品的"规格选项名称重复"（BR/MX/PH/VN，7 次）+ VN 站"标题翻译失败"（瞬时，5 次）。两者都在选品/铺货阶段可前置规避。
@@ -331,7 +350,8 @@ python3 scripts/backflow.py index-stats        # 入池率分布 + 待换主图�
 - `references/title-rewrite-spec.md`：**标题语义改写规范**——7 条硬约束（单品类 / 中文 ≤35 字 / 不新增事实 / 不丢关键事实 / 禁平台名行话 / 禁 IP / 语序正常）、可直接复用的改写提示词、6 类已知失效模式（编造材质、数字漂移、删过头、中文干净译语脏、过度营销、长度膨胀）、流程与边界。Step4.7 前必读。
 - `scripts/llm_title_rewrite.py`：**改写 + 过闸 + 写回三件套**（`plan` 出 prompt／`verify` 五道机器校验／`apply` 默认 dry-run，`--apply` 调 `update_erp_item.py batch` 写回采集箱）。不内置 LLM 调用，模型由 Agent 或外部 API 提供。Step4.7 用。
 - `references/listing-compliance.md`：**线上 listing 合规手册（关键词堆砌 319E / 机翻陷阱）**——本案复盘（TH 站 4–5 品类堆叠被判下架）、机器可判规则表、SKU 机翻错译案例（韩粉→แป้งเกาหลี）、修复流程（Shopee 后台「การละเมิด」页改，**禁止用重发替代**）、各站经验与处置清单。改标题/收到违规邮件时必读。
-- `scripts/title_compliance.py`：**标题品类堆叠硬闸（319E 专用，纯本地只读）**——按"≥3 个不同品类词 / 同一品类词 ≥3 次"判 FAIL，附包装词、营销泛词、长度、规格名检查；`--suggest` 出单品类中文草稿（需重新翻译，不替代人工）。支持 `--num-iid`（拉 ERP 采集箱）与 `--lang zh|th|vi`。退出码 1 = 禁止 distribute。Step4.6 之后跑。
+- `scripts/title_compliance.py`：**标题/规格名合规硬闸（319E + IP/假冒，纯本地只读）**——按"≥2 个不同品类词 / 同一品类词 ≥3 次"判 FAIL，附包装词、营销泛词、长度检查；`check_skus()` 对 SKU 名扫 `rules/redline.toml` 三组（IP/品牌/借势），命中 `SKU_REDLINE` FAIL（2026-12-03 BR 事故）；`--suggest` 出单品类中文草稿（需重新翻译，不替代人工）。支持 `--num-iid`（拉 ERP 采集箱）与 `--lang zh|th|vi`。退出码 1 = 禁止 distribute。Step4.6 之后跑。
+- `scripts/rules_loader.py::redline_text_hits()`：**红线匹配唯一实现**——select_gate / title_compliance / prepublish_guard 共用，IP/品牌/借势三组同源；改词只改 `rules/redline.toml`，不要在各脚本各写一份。
 - `references/api-candidates.md`：Step1/2 只读接口说明、命令、字段、口径警告与回退方式。取候选前必读。
 - `references/erp-api.md`：Step3-6 ERP 接口（采集提交/采集箱/发布记录/店铺/铺货提交）契约、token 维护、命令、已知坑与回退方式。采集/对账/去重/统计/店铺预查/铺货提交前必读。
 - `references/selection-rules.md`：AI自动剔除的红线清单、Step1打分规则、Step2同类自动匹配规则、结算价说明、失败原因归因库、第七节=站点策略映射与输入参数组默认口径（--strategy/--market 等）。判定前必读。
@@ -353,7 +373,8 @@ python3 scripts/backflow.py index-stats        # 入池率分布 + 待换主图�
 - `scripts/aidge_client.py`：**阿里云 Aidge 图片处理客户端（2026-11-19 接入并实测）**——凭证走 Skill 根 `.env`（AIDGE_ACCESS_KEY_ID/SECRET，已 gitignore）；`matting` 抠图换白底 0.002元/张、`remove` 消除中文/水印 0.025元/张（枚举模式 `--non-object 3,4` 实测全清）、`batch` 批量抠图。POP V3 签名、QPS 限流内置、结果自动落盘 aidge_data/。**结果链约 7 天过期，Hero 修图必须接 erp_upload.py 转存（见「Hero 修图 SOP」）**。
 - `scripts/erp_upload.py`：**ERP 官方图片上传通道（2026-11-26 自 tiktok 移植，同源同鉴权）**——getUploadPolicy + OSS 表单直传，回读 SHA-256 核验；修复图转存永久直链用；`--verify <url> <local>` 校验公网可达。
 - `scripts/prepublish_guard.py`：**distribute 前发布硬闸（2026-11-12 新增）**——逐品拉采集箱详情预检 SKU数/规格名唯一≤20字符/层级≤2/价差≤3/库存0-500000/标题行话/主图防盗链/**主图无中文（pic_cn_text FAIL，账本缺条目时现场下载分级并回写 img_grade_guard.json）**。退出码 1 = 禁止 distribute；报告落 `erp_data/prepublish_guard_report.json`。
-- `scripts/backflow.py`：**T+7/T+20 数据回流台账 + 入池体检（2026-11-12 新增，2026-11-19 加入池，离线）**——`sync/due/mark/judge/stats` 五命令 + `index/index-due/index-stats` 三命令；从 publish_logs.csv 自动排期，到期提醒（退出码1=有逾期），按阈值判 kill/培养/放大/观察；上架 48h 强制入池体检（POOLED/NOT_POOLED/PARTIAL_INDEX 判定+换主图重收录清单），stats 内置官方新卖家激励 KPI 对齐。数据从 Shopee 轻出海后台商品表现看板人工抄录（入池体检表 `erp_data/index_check.csv` 可 `--index-csv` 指定）。
+- `scripts/backflow.py`：**T+7/T+20 数据回流台账 + 入池体检（2026-11-12 新增，2026-12-03 改订单优先三态，离线）**——`sync/due/mark/judge/stats` 五命令 + `index/index-due/index-stats` 三命令；从 publish_logs.csv 自动排期；**due 只看订单字段**（曝光缺失标 UNAVAILABLE 不算逾期）；judge 缺数据绝不 kill（支持 `--dry-run`）；上架 48h 入池体检在曝光不可得时只用 `--found` 搜词判，UNKNOWN 可接受。数据主源为 ERP 跨境版报表（见下）。
+- `scripts/report_import.py`：**ERP 跨境版销售毛利润报表 → backflow 台账（2026-12-03 新增）**——容错识别中英文表头（货源ID/商品ID、订单数、销量、利润、销售额），先按货源ID精确、再按商品名唯一匹配，歧义跳过不猜；只更新台账已有行；命中写 `data_source=erp_report`；支持 `--dry-run`、`--stage t7|t20`。取数位置：`#/cross/report/grossProfit` → 「按订单商品」。
 - `scripts/published_ledger.py`：Step4.5 本地已发台账（check/append/list，纯标准库）。
 - `scripts/repair_erp_item.py`：发布失败商品结构修复（`--mode`：fill_pic 给缺图属性补主图 / fix_imgs 删宽高比越界图 / single_tier 规格层精简到1层并同步清 skuPropertyList / price_cap 删极端价格SKU压价差≤3倍 / unify_pic 变体三图字段统一主图，会损失变体区分度；`--keep-title` 防标题被原样回写）。安全层（2026-11-30 起代码级强制，见 `scripts/repair_safety.py`）：
   - **全模式支持 `--dry-run`**：只拉详情→算 diff→跑验证，不写任何接口；正式修复前先 dry-run。

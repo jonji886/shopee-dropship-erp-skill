@@ -26,7 +26,7 @@ token 获取与刷新（已自动化）：
   python3 erp_api_client.py sites [--months N] [--ids 1,2,3] [--out DIR]   # 逐站点真监控(提取 sitePublishStatusList，ERP顶层status=success≠各站点成功)
   python3 erp_api_client.py shops [--platform shopees] [--out DIR]   # Step5 铺货前预查店铺
   python3 erp_api_client.py collect --ids 1,2,3 [--out DIR]          # Step3 链接采集（写操作，提交 offerId 清单）
-  python3 erp_api_client.py distribute --ids 1,2,3 [--shop SELLERID] [--out DIR]  # Step5 铺货提交（写操作）
+  python3 erp_api_client.py distribute --ids 1,2,3 --category-map categories.json [--shop SELLERID] [--out DIR]  # Step5 铺货提交（写操作，类目映射必填）
 
 输出：每命令在 --out 目录（默认 ./erp_data）写 CSV + JSON。
 
@@ -295,15 +295,62 @@ def _write_out(args, name, rows, default_dir="erp_data"):
     return csv_path, json_path
 
 
+def _load_category_map(path, ids):
+    """加载 distribute 的类目映射，缺失即 fail-closed（2026-12-03 事故修复）。
+
+    ERP 前端「一键批量铺货」会先弹「确认商品类目」，为每个店铺选择类目后才允许提交；
+    batchPublish 的 distribItemVos[].categoryIds/categoryNames 必须是该选择结果。
+    旧实现写死空数组，Shopee 侧自动归类，实测导致 Wrong Product Category 降权。
+
+    JSON 格式（每个货源ID必填，或用 "*" 给全批默认值）：
+      {"945072330682": {"categoryIds": "1,2,3", "categoryNames": "手机配件,手机壳,保护套"},
+       "947245899330": {"categoryIds": ["4","5","6"], "categoryNames": ["配饰","发饰","发夹"]}}
+    """
+    if not path:
+        sys.exit("[erp] distribute 拒绝提交：缺少 --category-map。空 categoryIds 会让 Shopee 自动归类，"
+                 "已实测触发 Wrong Product Category 搜索降权；必须在 ERP 铺货弹窗选定类目后把映射写成 JSON 传入")
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except Exception as e:
+        sys.exit(f"[erp] --category-map 读取失败: {e}")
+    if not isinstance(raw, dict):
+        sys.exit("[erp] --category-map 必须是 JSON 对象（货源ID -> {categoryIds, categoryNames}）")
+
+    def _norm(v):
+        if isinstance(v, (list, tuple)):
+            v = ",".join(str(x) for x in v if str(x).strip())
+        return str(v or "").strip()
+
+    mapping, invalid = {}, []
+    for sid in ids:
+        e = raw.get(sid, raw.get("*")) or {}
+        if not isinstance(e, dict):
+            invalid.append(sid)
+            continue
+        cids, cnames = _norm(e.get("categoryIds")), _norm(e.get("categoryNames"))
+        if not cids or not cnames:
+            invalid.append(sid)
+            continue
+        mapping[sid] = {"categoryIds": cids, "categoryNames": cnames}
+    if invalid:
+        sys.exit("[erp] distribute 拒绝提交：以下货源ID无有效类目映射（categoryIds/categoryNames 均需非空）: "
+                 + ",".join(invalid)
+                 + "。去 ERP 铺货弹窗「确认商品类目」逐店选到叶子类目，或从 categoryTree 取 ID 后写入映射文件")
+    return mapping
+
+
 def cmd_distribute(args):
     """Step5 铺货提交（写操作）：把采集箱商品铺货到 Shopee 轻出海店铺。
 
     接口 POST /item/distribute/batchPublish；success 仅表示请求接受，是否建任务须查 logs。
     流程：items 拿 numIid → shops 确认有效店铺 → 构造 distribItemVos 分批(每批4个)提交。
+    2026-12-03 起强制 --category-map：禁止空类目提交（Wrong Product Category 降权事故）。
     """
     ids = [i.strip() for i in (args.ids or "").split(",") if i.strip()]
     if not ids:
         sys.exit("[erp] distribute 需要 --ids（货源ID清单，逗号分隔）")
+    category_map = _load_category_map(getattr(args, "category_map", ""), ids)
     # 1) 采集箱查 numIid（ERP 内部ID）
     d = _post("/item/center/queryErpItemListPage", {"pageNo": 1, "pageSize": 100, "platNumIidList": ids}, args)
     lst = d.get("list") or []
@@ -385,7 +432,9 @@ def cmd_distribute(args):
                 sys.exit("[erp] 全部货源被台账拦截（已有非失败任务）。确认重发加 --force")
     vos = [{"itemId": str(num_map[i]), "sourcePlatform": "kdzs_erp", "targetPlatform": "shopees",
             "sourceSellerId": "", "targetSellerId": str(target["sellerId"]),
-            "targetSellerNick": target["sellerNick"], "categoryIds": [], "categoryNames": []}
+            "targetSellerNick": target["sellerNick"],
+            "categoryIds": category_map[i]["categoryIds"],
+            "categoryNames": category_map[i]["categoryNames"]}
            for i in ids]
     batch_rows = []
     total = len(vos)
@@ -1023,6 +1072,8 @@ def main():
     pd = sub.add_parser("distribute", help="Step5 铺货提交（写操作，接口直连）")
     pd.add_argument("--ids", default="", help="货源ID（platNumIid）清单，逗号分隔")
     pd.add_argument("--shop", default="", help="目标店铺 sellerId（默认取首个有效授权店铺）")
+    pd.add_argument("--category-map", default="",
+                    help="必填：货源ID -> {categoryIds,categoryNames} 的 JSON 文件；禁止空类目铺货")
     pd.add_argument("--out", default="")
     pd.add_argument("--force", action="store_true",
                     help="跳过 SQLite 台账的重复提交拦截（默认：已有非失败任务的货源自动跳过）")

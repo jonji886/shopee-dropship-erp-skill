@@ -65,19 +65,25 @@ JUNK_WORDS = [
     "跨境", "外贸", "出口", "海外", "原单", "尾单", "专供", "一件代发", "代发",
     "批发", "现货", "可定制",
     "亚马逊", "Amazon", "ebay", "Etsy", "wish", "速卖通", "AliExpress",
+    "TEMU", "temu", "淘宝", "Taobao", "拼多多", "Pinduoduo", "京东", "JD", "抖音",
 ]
 
-# SKU 级 IP 红线词表（2026-12-01 前移）：直接复用 select_gate.REDLINE（单一词表源，
-# 改词只改 select_gate）。select_gate 只查标题，但 1688 大量 IP 品标题干净、
-# IP 名藏在 SKU 规格名里（实测：手机支架标题无字样，SKU 名含「迪士尼家族/哆啦A梦/小新超人」），
-# 发出去必侵权。本闸门在 distribute 前把 valueName/skuName 也扫一遍。
+# SKU 级 IP/品牌/借势红线（2026-12-01 前移，2026-12-03 扩组）：
+# 1688 大量侵权品标题干净，IP/品牌名藏在 SKU 规格名里——
+#   2026-12-01 实测「迪士尼家族/哆啦A梦」；2026-12-03 BR 警告实测
+#   「KT/Kitty/小香风/爱马仕橙/蒂芙尼蓝/克罗心/水冰月」共 12 条。
+# 三组全扫，单一真源 rules/redline.toml，避免「选品闸认识、发布闸不认识」。
 try:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from select_gate import REDLINE as _REDLINE
-except Exception:  # select_gate 不可用时退化为空表（安全侧：宁可漏报也不崩闸门）
+    from rules_loader import IP_BRAND_GROUPS, TITLE_HYPE_GROUPS, redline_text_hits
+except Exception:  # 词表不可用时退化为空表（安全侧：宁可漏报也不崩闸门）
     _REDLINE = {}
-# 排除误杀组：品牌名组是选品侧自维护的商户品牌，SKU 名里出现概率低且语义不同，保留扫描
-SKU_IP_GROUPS = {k: v for k, v in _REDLINE.items() if k in ("IP联名/卡通形象",)}
+    IP_BRAND_GROUPS = ()
+    TITLE_HYPE_GROUPS = ()
+    def redline_text_hits(text, groups=None):
+        return {}
+SKU_IP_GROUPS = {k: v for k, v in _REDLINE.items() if k in IP_BRAND_GROUPS}
 
 # 主图干净度闸门（图片语言策略 2026-11-19）：D=含中文 FAIL，C=含英文/大段文字 WARN
 # 分级账本与 img_grade.py 共用：erp_data/img_grade_main.json（source_id 键）
@@ -110,23 +116,23 @@ def _save_url_ledger(d):
 
 
 def grade_main_pic(sid, pic, ledger):
-    """分级顺序（2026-11-26 提效改造）：
+    """返回 (grade, cjk, ocr_text)。分级顺序（2026-11-26 提效改造）：
       ① URL 账本 img_grade_url.json（Step2 已打标，直接复用，跳过现场 Swift OCR）
       ② P0 账本 img_grade_main.json（键=货源ID） → ③ guard 缓存
       ④ 现场下载分级，并把结果按 URL + 货源ID 双写回账本（供后续批次复用）。
-    原实现只查 ②，Step2 用 urls 模式打标的结果按货源ID查不到，导致每条都现场
-    下载+OCR，20 条首检实测 2 分 05 秒。
+    2026-12-03：OCR 文本也一并返回，供主图红线词扫描使用（原实现只回 grade/cjk，
+    图上的「网红同款/原版定制」永远进不了判定）。
     """
     sid = str(sid)
     if not pic or "sorry" in pic:
-        return "", 0
+        return "", 0, ""
     url_ledger = _load_url_ledger()
     hit = url_ledger.get(pic) or url_ledger.get(str(pic).split("?")[0])
     if hit and hit.get("grade"):
-        return hit["grade"], int(hit.get("cjk") or 0)
+        return hit["grade"], int(hit.get("cjk") or 0), str(hit.get("text") or "")
     rec = ledger.get(sid) or _load_p0_ledger().get(sid)
     if rec and rec.get("grade"):
-        return rec["grade"], int(rec.get("cjk") or 0)
+        return rec["grade"], int(rec.get("cjk") or 0), str(rec.get("text") or "")
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import img_grade
@@ -135,9 +141,10 @@ def grade_main_pic(sid, pic, ledger):
         from pathlib import Path
         p = Path(tmp_dir) / ("%s_guard.jpg" % sid)
         if not img_grade.dl(pic, p):
-            return "", 0
+            return "", 0, ""
         g = img_grade.grade_one(p)
-        ledger[sid] = {"source_id": sid, "pic": pic, "grade": g["grade"], "cjk": g["cjk"]}
+        text = str(g.get("text") or "")
+        ledger[sid] = {"source_id": sid, "pic": pic, "grade": g["grade"], "cjk": g["cjk"], "text": text}
         try:  # 回写 guard 缓存（失败不影响判定）
             existing = _load_grade_ledger()
             existing.update(ledger)
@@ -145,11 +152,11 @@ def grade_main_pic(sid, pic, ledger):
         except Exception:
             pass
         # 按 ERP 实际 picUrl 回写 URL 账本：下一批同款/同图直接命中，不再现场 OCR
-        url_ledger[pic] = {"grade": g["grade"], "cjk": g["cjk"]}
+        url_ledger[pic] = {"grade": g["grade"], "cjk": g["cjk"], "text": text}
         _save_url_ledger(url_ledger)
-        return g["grade"], g["cjk"]
+        return g["grade"], g["cjk"], text
     except Exception:
-        return "", 0
+        return "", 0, ""
 
 
 def _load_p0_ledger():
@@ -224,6 +231,17 @@ def check_detail(dto, ledger=None):
     for prop in (dto.get("skuPropertyList") or []):
         for v in (prop.get("propertyValueInfoList") or []):
             names_by_prop.setdefault(str(prop.get("propertyId")), []).append(str(v.get("valueName") or ""))
+    # 红线扫全部 SKU 名来源：propertyValueInfoList.valueName + skus[].skuName
+    # （2026-12-03 BR 事故里 valueName 与 skuName 都出现过藏词，漏一个就漏整品）
+    names_for_redline = [n for ns in names_by_prop.values() for n in ns]
+    names_for_redline += [str(s.get("skuName") or "") for s in skus]
+    for grp, words in SKU_IP_GROUPS.items():
+        hit = sorted({w for w in words for n in names_for_redline if w.lower() in n.lower()})
+        if hit:
+            issues.append({"level": "FAIL", "code": "sku_ip_redline",
+                           "msg": f"SKU 名命中红线[{grp}]: {hit}（知识产权/假冒硬红线；"
+                                  f"2026-12-03 BR 警告实证 12 条标题干净但 SKU 名藏词，"
+                                  f"弃品换无 IP offer，勿 distribute）"})
     for pid, names in names_by_prop.items():
         if len(names) < 2:
             continue
@@ -238,14 +256,6 @@ def check_detail(dto, ledger=None):
             issues.append({"level": "FAIL", "code": "name_too_long",
                            "msg": f"{len(too_long)} 个规格名 > {NAME_MAX} 字符（机翻截断→译文撞名/翻译失败）；"
                                   f"跑 fix_sku_names.py fix --num-iid {dto.get('numIid')}"})
-        # 2c. SKU 级 IP 红线（2026-12-01 前移：标题干净但规格名带迪士尼/哆啦A梦等，
-        #     实测 1003959241123 整品踩线，白跑一轮 collect+distribute）
-        for grp, words in SKU_IP_GROUPS.items():
-            hit = sorted({w for w in words for n in names if w.lower() in n.lower()})
-            if hit:
-                issues.append({"level": "FAIL", "code": "sku_ip_redline",
-                               "msg": f"规格名命中 IP 红线[{grp}]: {hit}（侵权硬红线，改图改字救不回印花本身；"
-                                      f"弃品换无 IP offer，勿 distribute）"})
         # 2d. 长同构规格名预警（2026-12-01 前移：中文唯一≠译文唯一，BR/MX/VN 机翻撞名的
         #     结构性根因=共享长前缀。撞过一次再修=白跑一轮，这里直接点名 --unique-suffix）
         if not dup and len(names) >= 10:
@@ -297,11 +307,23 @@ def check_detail(dto, ledger=None):
         issues.append({"level": "FAIL", "code": "title_junk",
                        "msg": f"标题含 {hitj}（机翻成 wholesale/in stock/平台名是 Shopee 禁词，"
                               f"首次下架再犯删除扣分）；clean_title.py clean --num-iid {dto.get('numIid')}"})
+    # 2026-12-03：营销/时效/风格词（2024新款/ins风/韩国网红…）必须与选品闸、
+    # 标题闸同口径前置拦截，不能等到平台下架后再改线上标题。
+    for grp, words in redline_text_hits(title, groups=TITLE_HYPE_GROUPS).items():
+        issues.append({"level": "FAIL", "code": "title_hype",
+                       "msg": f"标题命中营销/时效/风格词[{grp}]: {words}；"
+                              f"Shopee 官方禁主观/促销信息及无关词，"
+                              f"先在采集箱改标题再过 title_compliance，禁止 distribute"})
+    for grp, words in redline_text_hits(title).items():
+        issues.append({"level": "FAIL", "code": "title_ip_redline",
+                       "msg": f"标题命中红线[{grp}]: {words}（知识产权/假冒硬红线，"
+                              f"选品闸与标题闸同一张词表；弃品，勿只靠 clean_title 删词）"})
     if len(title) > TITLE_MAX:
         issues.append({"level": "WARN", "code": "title_too_long",
                        "msg": f"标题 {len(title)} 字符 > {TITLE_MAX}（VN 'Name translate failed' 主因，建议缩短核心词化）"})
     # 8. 主图
     pic = str(dto.get("picUrl") or "")
+    ocr_text = ""  # 无主图/占位图时 8c 仍会读，不能留未绑定局部变量
     if not pic:
         issues.append({"level": "FAIL", "code": "pic_missing", "msg": "主图缺失（发布必败），重采刷新或换 offer"})
     elif "sorry" in pic:
@@ -310,7 +332,8 @@ def check_detail(dto, ledger=None):
     # 8b. 主图干净度（图片语言策略 2026-11-19）：D=含中文 FAIL；C=英文/大段文字 WARN；A/B 过
     if pic and "sorry" not in pic:
         sid_for_grade = dto.get("sourceNumIid") or dto.get("platNumIid") or dto.get("erpCode") or dto.get("numIid")
-        grade, cjk = grade_main_pic(sid_for_grade, pic, ledger if ledger is not None else _load_grade_ledger())
+        grade, cjk, ocr_text = grade_main_pic(
+            sid_for_grade, pic, ledger if ledger is not None else _load_grade_ledger())
         if grade == "D":
             issues.append({"level": "FAIL", "code": "pic_cn_text",
                            "msg": f"主图含中文{cjk}字（官方封面图禁文字；轻出海站点对中文营销图不友好）；"
@@ -321,6 +344,14 @@ def check_detail(dto, ledger=None):
         elif grade == "C":
             issues.append({"level": "WARN", "code": "pic_en_text",
                            "msg": "主图含英文/大段文字（促销字风险，人工瞄一眼；纯尺寸标注可忽略）"})
+    # 8c. 主图 OCR 红线（2026-12-03）：「网红同款/高端原版定制」这类图内文字
+    #     标题/SKU 都扫不到，但平台判假冒时看得见；与文字闸门同一张词表。
+    if ocr_text:
+        hits = redline_text_hits(ocr_text)
+        for grp, words in hits.items():
+            issues.append({"level": "FAIL", "code": "pic_text_redline",
+                           "msg": f"主图 OCR 命中[{grp}]: {words}（图上印品牌/借势词，"
+                                  f"2026-12-03 BR 警告实证；弃品换干净主图，勿只改标题）"})
     # 9. 变体图集外引用（WARN）
     img_urls = set()
     for it in (dto.get("itemImgs") or []):
