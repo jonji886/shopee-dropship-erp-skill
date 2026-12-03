@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "_doc": "唯一指标真源。README/docs 的数字只能来自这里；改数先改本文件，再跑 `python3 scripts/metrics.py write` 渲染，`python3 scripts/metrics.py check` 校验。tier 取值见 README「指标体系」节。",
-  "updated_at": "2026-12-01",
+  "updated_at": "2026-12-03",
   "render": {
     "title": "结果指标（自动生成，勿手改）",
     "columns": [
@@ -97,9 +97,9 @@
     },
     "test_count": {
       "label": "Mock 测试用例数",
-      "value": 152,
-      "display": "152 passed",
-      "n": "152",
+      "value": 165,
+      "display": "165 passed",
+      "n": "165",
       "method": "pytest 全绿；全部 Mock，零真实写操作",
       "tier": "VERIFIED",
       "measured_at": "2026-11-30",
@@ -164,8 +164,8 @@
     "downstream_coverage": {
       "label": "下游效果数据覆盖（曝光/点击/订单）",
       "value": 0.0,
-      "display": "0/239 条（0%）",
-      "n": "239 条已发布记录",
+      "display": "0/250 条（0%）",
+      "n": "250 条已发布记录",
       "method": "backflow.csv 逐字段统计 t7/t20 曝光·点击·订单非空行数",
       "tier": "VERIFIED",
       "measured_at": "2026-11-30",
@@ -178,14 +178,14 @@
     "ledger_tasks": {
       "label": "台账任务状态分布",
       "value": null,
-      "display": "PUBLISHED 60 / SUBMITTED 112 / MANUAL_REVIEW 23 / PROCESSING 10 / FAILED 1",
-      "n": "206",
+      "display": "PUBLISHED 60 / SUBMITTED 155 / MANUAL_REVIEW 23 / PROCESSING 10 / FAILED 1",
+      "n": "249",
       "method": "SQLite task_store stats 快照",
       "tier": "VERIFIED",
       "measured_at": "2026-11-30",
       "note": "快照值，随运行变化；由 refresh 自动更新",
       "evidence": [
-        "~/.workbuddy/secrets/shopee_listing.sqlite"
+        "本机运行时台账 ~/.workbuddy/secrets/shopee_listing.sqlite（不在仓库内，fresh clone/CI 无此文件；复现见 reproduce 命令）"
       ],
       "reproduce": "python3 database/task_store.py stats"
     },
